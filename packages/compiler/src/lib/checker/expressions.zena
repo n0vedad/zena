@@ -2987,6 +2987,20 @@ function checkBinaryExpression(
           DiagnosticCode.TypeMismatch,
           loc
         );
+      } else if (isInlineType(other)) {
+        // An inline value, such as the `(true, T) | (false, _)` a lookup
+        // answers with, is never null either: testing it would box it
+        // only to throw the box away, and codegen registers no boxed
+        // layout for an inline tuple (`discoverType`), so lowering such
+        // a test crashed the compiler. The test is almost always meant
+        // as "holds a value", which the destructuring `if` says.
+        ctx.error(
+          `Type mismatch: '${typeToString(other)}' is an inline value and \
+never null; test which member it holds instead, as in \
+'if (let (true, value) = …)'.`,
+          DiagnosticCode.TypeMismatch,
+          loc
+        );
       }
       return new BooleanType();
     }
