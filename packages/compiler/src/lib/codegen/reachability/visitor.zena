@@ -3658,9 +3658,9 @@ export final class ReachabilityVisitor implements ReachabilityVisitorInterface {
       this.lastOpenSummaryMissReason = 'disallowed declaringType';
       return false;
     }
-    var openCt = classType;
-    while (openCt != null && openCt.genericSource != null) {
-      openCt = openCt.genericSource;
+    var generic = classType;
+    while (generic != null && generic.genericSource != null) {
+      generic = generic.genericSource;
     }
     let openDecl: ClassType | null = if (declaringType != null && declaringType !== classType) {
       declaringType.canonical()
@@ -3679,10 +3679,12 @@ export final class ReachabilityVisitor implements ReachabilityVisitorInterface {
       if (parentDecl is ClassDeclaration) {
         let rawParentT = this.pass.getClassDeclType(parentDecl as Node, ownerModel);
         if (rawParentT != null) {
-          openCt = rawParentT.canonical();
+          generic = rawParentT.canonical();
         }
       }
     }
+    // A `let`, so that the closures below see its null checks.
+    let openCt = generic;
     let modelLocal = isModelLocalOpenKey(model, openCt, openDecl);
     let bodyScope = mixinScopeOfNode(model, root);
     let needSources = false;

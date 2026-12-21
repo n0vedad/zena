@@ -1085,6 +1085,10 @@ let process = (node: Node?): void => {
   non-null in the else branch.
 - `null === x` / `null == x`: Same as above.
 
+A closure or function keeps the narrowing of a `let` or parameter from the code
+around it. It does not keep that of a `var`, which may be assigned before the
+closure runs: test the `var` again there, or copy it to a `let` first.
+
 ##### Type Checks with `is`
 
 The `is` operator narrows the type to the checked type in the true branch, and

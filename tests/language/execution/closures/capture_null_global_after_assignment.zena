@@ -1,0 +1,37 @@
+// @mode: run
+// @result: 1
+// A closure written after an assignment narrowed a nullable global reads
+// the global as it is when the closure runs. The closure used to keep the
+// assignment's non-null type, so once the global was null again its
+// null test was compiled away and the read trapped ("null reference").
+
+class Screen {
+  feed: i32 = 7;
+}
+
+var shown: Screen | null = null;
+var hits = 0;
+
+function attach(): () => void {
+  shown = new Screen();
+  return () => {
+    let screen = shown;
+    if (screen != null) {
+      hits = hits + screen.feed;
+    }
+  };
+}
+
+export function main(): i32 {
+  let listener = attach();
+  listener();
+  if (hits != 7) {
+    return 0;
+  }
+  shown = null;
+  listener();
+  if (hits != 7) {
+    return 0;
+  }
+  return 1;
+}
