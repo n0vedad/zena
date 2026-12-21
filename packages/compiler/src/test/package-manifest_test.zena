@@ -165,6 +165,22 @@ export let tests = suite("Package Manifest", () => {
       equal(packages["inside"].root, "packages/inside");
     });
 
+    test("reads a path through a link out of the workspace against the workspace's absolute path", async () => {
+      // `vendor` is a symbolic link to a directory outside the workspace.
+      // The `zena` host opens a relative path under the workspace's own
+      // directory, where the kernel refuses to follow a link out of it
+      // (openat2 with RESOLVE_BENEATH), so the manifest is found only at
+      // the absolute path.
+      let host = new MockHost();
+      host.addFile("zena-package.json", `{
+        "name": "app",
+        "dependencies": {"linked": {"path": "vendor/packages/lib"}}
+      }`);
+      host.addFile("/home/me/project/vendor/packages/lib/zena-package.json", '{"name": "linked"}');
+      let packages = await loadWorkspace(host, ".", "/home/me/project");
+      equal(packages["linked"].root, "/home/me/project/vendor/packages/lib");
+    });
+
     test("parses each form of export", async () => {
       let host = new MockHost();
       host.addFile("/ws/zena-package.json", `{

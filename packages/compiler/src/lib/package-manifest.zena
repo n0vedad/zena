@@ -427,6 +427,24 @@ final class WorkspaceLoader {
     this.#workspaceKeys.push(key);
   }
 
+  // `dir`, or the same directory along the workspace's absolute path when
+  // only that one holds a manifest. The `zena` host opens a relative path
+  // under the workspace's own directory, where the kernel does not follow
+  // a symbolic link out of it (openat2 with RESOLVE_BENEATH), and an
+  // absolute path under `/`, where it does.
+  async #reachable(dir: String): Future<String> {
+    let projectRoot = this.#projectRoot;
+    if (projectRoot == null || dir.startsWith("/") ||
+        await fileExists(this.#host, joinPath(dir, "zena-package.json"))) {
+      return dir;
+    }
+    let absolute = normalizePath(`${projectRoot}/${dir}`);
+    if (await fileExists(this.#host, joinPath(absolute, "zena-package.json"))) {
+      return absolute;
+    }
+    return dir;
+  }
+
   // The key of the package in `dir`, loading it first if need be.
   async #loadPackageAt(dir: String): Future<String> {
     let path = normalizePath(dir);
@@ -540,7 +558,7 @@ final class WorkspaceLoader {
     }
     if (entry.has("path")) {
       let target = resolveManifestPath(entry["path"] as String, dir, this.#projectRoot);
-      return await this.#loadPackageAt(target);
+      return await this.#loadPackageAt(await this.#reachable(target));
     }
     if (entry.has("wit")) {
       let witRoot = resolveManifestPath(entry["wit"] as String, dir, this.#projectRoot);
