@@ -3685,7 +3685,8 @@ way.
 
 Optional chaining operators allow safe access to properties, elements, and
 methods on values that may be `null`. If the value before the operator is
-`null`, the entire chain short-circuits and evaluates to `null`.
+`null`, the entire chain short-circuits and evaluates to `null`. A plain `.` or
+`[]` on a value that may be `null` is an error.
 
 ```zena
 class User {
