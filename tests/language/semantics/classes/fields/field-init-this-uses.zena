@@ -1,0 +1,36 @@
+// @mode: check
+// A field initializer runs before the object exists: it may read the
+// fields given a value so far, and nothing else of `this`.
+
+class Holder {
+  run: () => i32;
+  new(this.run);
+}
+
+class Reads {
+  x: i32 = 1;
+  #hidden: i32 = this.x + 1;
+  var(#count) count: i32 = this.#hidden;
+  sum: i32 = this.x + this.#hidden + this.count;
+  // A closure that captures nothing of `this` is fine.
+  constant: Holder = new Holder(() => 2);
+  // A field holding a function value is read, and called.
+  make: () => i32 = () => 4;
+  made: i32 = this.make();
+}
+
+class Uses {
+  var count: i32 = 0;
+  double(): i32 {
+    return this.count * 2;
+  }
+  half: i32 {
+    get {
+      return this.count;
+    }
+  }
+  viaMethod: i32 = this.double(); // @error: A field initializer can only read fields of 'this'
+  viaGetter: i32 = this.half; // @error: A field initializer can only read fields of 'this'
+  self: Uses = this; // @error: A field initializer can only read fields of 'this'
+  counter: Holder = new Holder(() => this.count); // @error: A closure in a field initializer cannot capture 'this'
+}

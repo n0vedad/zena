@@ -1,18 +1,16 @@
 import { HashMap, HashSet, Set } from 'zena:collections';
 import { growable } from 'zena:core';
 import { FlowUnreachable } from '../analysis/flow.zena';
-import { walkEnter } from '../visitor.zena';
+import { walk, walkEnter } from '../visitor.zena';
 import {
-  AccessorDeclaration, BlockStatement, CaseClassParam, ClassDeclaration, ConditionalBlock, ContractClause, ContractMode, Decorator, Expression, FieldDefinition, FieldInitializer, Identifier, MethodDefinition, MethodSignature, MixinDeclaration, NamedTypeAnnotation, Node, SealedVariant, SetterInfo, SourceLocation, SuperInitializer, TypeAnnotation, hasEnsuresClause, hasTransparentDecorator, isBuiltinDecoratorName, isSymbolFieldDeclaration, syntacticMemberName
+  AccessorDeclaration, BlockStatement, CaseClassParam, ClassDeclaration, ConditionalBlock, ContractClause, ContractMode, Decorator, Expression, FieldDefinition, FieldInitializer, FunctionExpression, Identifier, MemberExpression, MethodDefinition, MethodSignature, MixinDeclaration, NamedTypeAnnotation, Node, SealedVariant, SetterInfo, SourceLocation, SuperInitializer, ThisExpression, TypeAnnotation, hasEnsuresClause, hasTransparentDecorator, isBuiltinDecoratorName, isSymbolFieldDeclaration, syntacticMemberName
 } from '../ast.zena';
 import {
   BooleanType, ClassInvariantInfo, ClassType, ConditionalConformance, ConditionalConstraintInfo, DecoratedField, ErrorType, FieldInfo, FunctionDeclInfo, FunctionType, I32Type, InterfaceType, MemberInfo, MethodInfo, MixinType, OwnershipHandle, ReceiverKind, Type, TypeParameterType, VoidType, instantiateClassType, isNullableType, isScopedType, mentionsTypeParams, ownershipHandleInner, ownershipHandleOf, requiredParameterCount, scopedFieldNames, scopedInner, scopedTypeParamsOf, soleNonNullMember, typeCarriesOwner, typeToString
 } from '../types.zena';
 import { DiagnosticCode } from '../diagnostics.zena';
-import {
-  lowerConstructorToOpenIrResult, lowerMethodToOpenIrResult,
-} from '../codegen/ir/open-lower.zena';
-import { ReadOnlyObligation } from '../semantic-model.zena';
+import { lowerConstructorToOpenIrResult, lowerMethodToOpenIrResult } from '../codegen/ir/open-lower.zena';
+import { ReadOnlyObligation, accessKeyOf } from '../semantic-model.zena';
 import { SymbolId, noSymbolId } from '../scope/symbol.zena';
 import { WellKnown, isWellKnown } from '../well-known.zena';
 import { adaptToExpected, checkAndRegisterInterfaceAdaptation } from './adaptation.zena';
@@ -2179,6 +2177,53 @@ function fieldDeclaredName(ctx: CheckerContext, fd: FieldDefinition): String {
  * were declared before this one; later fields and inherited ones are
  * hidden while the initializer is checked.
  */
+/**
+ * Reports each use of `this` in an instance field's initializer other
+ * than reading one of the class's fields. Field initializers run before
+ * the object exists: `this.f` there is the value `f` was given so far,
+ * while a method, a getter, `this` itself or a closure capturing it would
+ * need the object.
+ */
+function rejectThisInFieldInitializer(ctx: CheckerContext, classType: ClassType, value: Expression) {
+  let members = classType.memberTable(false);
+  let setterNames = classType.fieldSetterNames;
+  var closureDepth = 0;
+  walk(value as Node, (n) => {
+    if (n is FunctionExpression) {
+      closureDepth += 1;
+      return true;
+    }
+    if (closureDepth == 0 && n is MemberExpression && n.object is ThisExpression) {
+      // A `var(#x) x` field is registered under its SETTER name.
+      var key = accessKeyOf(ctx.model, n);
+      if (setterNames != null) {
+        if (let (true, mapped) = setterNames.get(key)) {
+          key = mapped;
+        }
+      }
+      if (members.has(key) && members[key] is FieldInfo) {
+        return false;
+      }
+    }
+    if (n is ThisExpression) {
+      ctx.error(
+        if (closureDepth > 0) {
+          "A closure in a field initializer cannot capture 'this': the initializer runs before the object " +
+          "exists. Create the closure in the constructor's body and store it in a 'var' field there."
+        } else {
+          "A field initializer can only read fields of 'this': it runs before the object exists, so " +
+          "'this' itself, its methods and its getters are not there yet."
+        },
+        DiagnosticCode.TypeMismatch, n.loc);
+    }
+    return true;
+  }, (n) => {
+    if (n is FunctionExpression) {
+      closureDepth -= 1;
+    }
+  });
+}
+
 function checkFieldInitializer(
   ctx: CheckerContext,
   classType: ClassType,
@@ -2244,6 +2289,9 @@ function checkFieldInitializer(
   let initType = checkExpression(ctx, value, fieldType);
 
   members.unhideAll();
+  if (!fd.isStatic) {
+    rejectThisInFieldInitializer(ctx, classType, value);
+  }
 
   // Infer field type from initializer when no explicit annotation.
   if (fieldType is ErrorType && !(initType is ErrorType)) {

@@ -4132,6 +4132,30 @@ Fields are **immutable by default**. Use `var` to make a field mutable. The
 `let` modifier is accepted but redundant — bare fields are already immutable.
 Field types can be inferred from their initializer expression.
 
+### Field Initializers
+
+A field's initializer runs before the object exists, ahead of the
+initializer list and the constructor's body. It may read the fields declared
+before it through `this`, including private ones, and call one that holds a
+function value; nothing else of `this` is there yet, so `this` itself, its
+methods, its getters and a closure capturing `this` are errors:
+
+```zena
+class Counter {
+  var count: i32 = 0;
+  start: i32 = this.count + 1;            // OK - an earlier field
+  // twice: i32 = this.double();          // Error - a method
+  // onTick: () => void = () => { this.count += 1; };  // Error - captures `this`
+
+  double(): i32 {
+    return this.count * 2;
+  }
+}
+```
+
+A closure that needs the object is created in the constructor's body, where
+`this` exists, and stored in a `var` field.
+
 ### Nullable Fields
 
 A field that may hold `null` is declared with a nullable type. Such a field

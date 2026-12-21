@@ -1,0 +1,25 @@
+// @mode: run
+// @result: 13
+// A field initializer reads the fields given a value before it: earlier
+// ones, private ones, a `var(#x) x` field through its public name, and
+// one holding a function value, which it may call.
+
+class Holder {
+  run: () => i32;
+  new(this.run);
+}
+
+class Reads {
+  x: i32 = 1;
+  #hidden: i32 = this.x + 1;
+  var(#count) count: i32 = this.#hidden + 1;
+  sum: i32 = this.x + this.#hidden + this.count;
+  constant: Holder = new Holder(() => 3);
+  make: () => i32 = () => 4;
+  made: i32 = this.make();
+}
+
+export function main(): i32 {
+  let r = new Reads();
+  return r.sum + r.constant.run() + r.made;
+}

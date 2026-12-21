@@ -11262,6 +11262,15 @@ export final class FunctionLowerer {
       }
       return this.#lowerSuperMethodCall(call, member, multiOut);
     }
+    // Field defaults evaluate before the object exists: a field holding
+    // a function value is called through the value the level computed
+    // for it, as a `this.f` read there takes it (#ctorLevelFieldRead).
+    if (member.object is ThisExpression && givenReceiver < 0) {
+      let lf = this.#ctorLevelFields;
+      if (lf != null && this.#isClosureMemberCallee(member)) {
+        return this.#lowerClosureCallOn(call, this.#ctorLevelFieldRead(lf, member), multiOut);
+      }
+    }
     let rawObjectType = this.#substitutedNodeType(member.object);
     if (rawObjectType == null) {
       this.#bail('untyped method receiver');
