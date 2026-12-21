@@ -9358,6 +9358,12 @@ final class OpenFunctionLowerer {
       return this.#recordValType(this.b.callFunc(sref, args, this.#openTypeOf(retT)), retT);
     }
 
+    // A field default calls a field holding a function value through the
+    // value computed for it: the object does not exist yet.
+    if (let (true, calleeVal) = this.#ctorLevelField(me)) {
+      return this.#lowerClosureCallOn(ce, calleeVal, isTail);
+    }
+
     // Instance method call: `obj.bar(args)`.
     let obj = this.#lowerExpr(me.object, null);
     if (!this.reachable) { return -1; }
@@ -11373,6 +11379,23 @@ final class OpenFunctionLowerer {
     this.#bail('non-array index read');
   }
 
+  /** The value the constructor level computed so far for the field `me` names on `this`. */
+  #ctorLevelField(me: MemberExpression): (true, i32) | (false, _) {
+    let levelFields = this.ctorLevelFields;
+    if (levelFields == null || !(me.object is ThisExpression)) {
+      return (false, _);
+    }
+    let ct = this.lexicalClassType as ClassType;
+    var fname = accessKeyOf(this.model, me);
+    if (ct.fieldSetterNames != null) {
+      let mapping = ct.fieldSetterNames as HashMap<String, String>;
+      if (let (true, mapped) = mapping.get(fname)) {
+        fname = mapped;
+      }
+    }
+    return levelFields.get(fname);
+  }
+
   #lowerMemberRead(me: MemberExpression): i32 {
     if (hasOptionalChainStep(me as Expression)) {
       return this.#lowerOptionalChainExpr(me as Expression);
@@ -11382,20 +11405,11 @@ final class OpenFunctionLowerer {
     }
     // `this.f` inside a constructor field default reads the already-evaluated
     // level field value (before the instance struct is allocated).
-    let levelFields = this.ctorLevelFields;
-    if (levelFields != null && me.object is ThisExpression) {
-      let ct = this.lexicalClassType as ClassType;
-      var fname = accessKeyOf(this.model, me);
-      if (ct.fieldSetterNames != null) {
-        let mapping = ct.fieldSetterNames as HashMap<String, String>;
-        if (let (true, mapped) = mapping.get(fname)) {
-          fname = mapped;
-        }
-      }
-      if (let (true, fv) = levelFields.get(fname)) {
+    if (this.ctorLevelFields != null && me.object is ThisExpression) {
+      if (let (true, fv) = this.#ctorLevelField(me)) {
         return fv;
       }
-      this.#bail('constructor field default reads uninitialized field: ' + fname);
+      this.#bail('constructor field default reads uninitialized field: ' + accessKeyOf(this.model, me));
     }
     let objRawOpt = this.model.getNodeType(me.object as Node);
     if (objRawOpt != null) {
