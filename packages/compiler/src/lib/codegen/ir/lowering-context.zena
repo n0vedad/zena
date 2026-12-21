@@ -37,7 +37,7 @@ import {
 import { getCellKey, getCellStruct } from '../type-mapping.zena';
 import {
   getClassInterfaceKey, getClassKey, getClassMethodKey, getInterfaceKey,
-  getSignatureKey, ClassKey, ClassMethodKey, InterfaceKey, unwrapAliases, mentionsClassIn,
+  ClassKey, ClassMethodKey, InterfaceKey, classMethodSlotName, getSignatureKey, mentionsClassIn, unwrapAliases
 } from '../codegen-utils.zena';
 import { IrInterfaceCallSite, IrRecordReadSite, IrRefField, IrRefFunc, IrRefGlobal, IrRefOpenMethod, IrRefOpenTypeTest, IrRefType, IrSources, IrTypeTestSite } from './ir.zena';
 import { resolveClassMethodIn } from './concretize.zena';
@@ -1835,7 +1835,7 @@ export final class LoweringContext {
    */
   operatorMemberOn(opMember: String, left: i32, right: i32,
       leftCt: ClassType, chosenFt: FunctionType | null = null): i32 {
-    let slotName = if (chosenFt != null) opMember + getSignatureKey(chosenFt) else opMember;
+    let slotName = if (chosenFt != null) classMethodSlotName(opMember, chosenFt) else opMember;
     let fromValue = if (leftCt.isExtension) null else this.classTypeOfValue(left);
     let recvCt = fromValue ?? leftCt;
     return this.#callOperatorMember(opMember, slotName, recvCt,
@@ -1848,7 +1848,7 @@ export final class LoweringContext {
    */
   unaryOperatorMemberOn(opMember: String, operand: i32,
       operandCt: ClassType, chosenFt: FunctionType | null = null): i32 {
-    let slotName = if (chosenFt != null) opMember + getSignatureKey(chosenFt) else opMember;
+    let slotName = if (chosenFt != null) classMethodSlotName(opMember, chosenFt) else opMember;
     let fromValue = if (operandCt.isExtension) null else this.classTypeOfValue(operand);
     let recvCt = fromValue ?? operandCt;
     return this.#callOperatorMember(opMember, slotName, recvCt,

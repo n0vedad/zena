@@ -14,7 +14,7 @@ import {
 import { SymbolId, noSymbolId } from '../../scope/symbol.zena';
 import { Set } from 'zena:collections';
 
-import { getClassKey, getInterfaceKey, getInterfaceConstructorBaseName, getClassMethodKey, getClassInterfaceKey, getSignatureKey, matchOverload, collectMixinMembers, getMemberRootClass, getClassPrivateFieldKey, getSpecializedFunctionKey, getSpecializedName, isConcrete, MixinKey, containsErasedType, findMixinDeclaration } from '../codegen-utils.zena';
+import { getClassKey, getInterfaceKey, getInterfaceConstructorBaseName, getClassMethodKey, getClassInterfaceKey, getSignatureKey, classMethodSlotName, matchOverload, collectMixinMembers, getMemberRootClass, getClassPrivateFieldKey, getSpecializedFunctionKey, getSpecializedName, isConcrete, MixinKey, containsErasedType, findMixinDeclaration } from '../codegen-utils.zena';
 import { activeClassMembersInCodegen, allClassMembers, typeToValType, mapReturnTypeToWasmResults, mapParamTypeToWasmParams, substituteTypeParamsInCodegen, substituteTypeParamsInClassContext, getClassTypeParameters, getInterfaceTypeParameters, interfaceMethodOverloads, getClosureStruct } from '../type-mapping.zena';
 import { growable } from 'zena:core';
 
@@ -733,7 +733,7 @@ export final class Specializer implements SpecializerInterface {
               let ft = mInfo.type as FunctionType;
               let specificType = matchOverload(sourceModel, ft, ms);
               if (specificType != null) {
-                vtableMethName = methName + getSignatureKey(specificType);
+                vtableMethName = classMethodSlotName(methName, specificType);
               }
             }
           }
@@ -1223,7 +1223,7 @@ export final class Specializer implements SpecializerInterface {
         
         if (hasOverloads && specificFuncType != null) {
           methodTypeNode = specificFuncType;
-          realMethName = methName + getSignatureKey(specificFuncType);
+          realMethName = classMethodSlotName(methName, specificFuncType);
         } else {
           var baseName = methName;
           var sigKey = "";
@@ -1968,7 +1968,7 @@ export final class Specializer implements SpecializerInterface {
                 let ft = mInfo.type as FunctionType;
                 let specificType = matchOverload(allModels[msIdx], ft, ms);
                 if (specificType != null) {
-                  vtableMethName = methName + getSignatureKey(specificType);
+                  vtableMethName = classMethodSlotName(methName, specificType);
                 }
               }
             }

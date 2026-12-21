@@ -50,7 +50,7 @@ import {
 import { IrBody, IrOp, IrRefFunc, IrRefGlobal, IrRefType, IrRefField, IrRefTag, IrRefOpenMember, IrRefOpenMethod, IrRefOpenTypeTest, IrSources, IrOldValue } from './ir.zena';
 import { accessorRedefinedIn, resolveClassMethodIn, runConcretize, synthesizedAccessorField } from './concretize.zena';
 import {
-  getClassKey, getClassMethodKey, getClassPrivateFieldKey, getMemberRootClass, getInterfaceKey, InterfaceKey, getInterfaceConstructorBaseName, getClosureSpecializationKey, getSignatureKey, ClassKey, getTypeKeyForSpecialization, getTypeUniqueKey, collectMixinFields, findMixinDeclaration, mixinScopeOfNode, MixinKey, getSpecializedFunctionKey, getSpecializedName, getFunctionValueWrapperKey, getStaticMethodWrapperKeyName, getOverloadedFunctionKey, parseFloatLiteral, parseI32WithHex, parseI64OrU64Literal, unwrapAliases, isPresentWordName, presentWordCount, presentWordName, declaringInterfaceOf,
+  ClassKey, InterfaceKey, MixinKey, classMethodSlotName, collectMixinFields, declaringInterfaceOf, findMixinDeclaration, getClassKey, getClassMethodKey, getClassPrivateFieldKey, getClosureSpecializationKey, getFunctionValueWrapperKey, getInterfaceConstructorBaseName, getInterfaceKey, getMemberRootClass, getOverloadedFunctionKey, getSpecializedFunctionKey, getSpecializedName, getStaticMethodWrapperKeyName, getTypeKeyForSpecialization, getTypeUniqueKey, isPresentWordName, mixinScopeOfNode, parseFloatLiteral, parseI32WithHex, parseI64OrU64Literal, presentWordCount, presentWordName, unwrapAliases
 } from '../codegen-utils.zena';
 import { IrBuilder } from './builder.zena';
 import { synthesizeScaffold } from './scaffold.zena';
@@ -10406,7 +10406,7 @@ export final class FunctionLowerer {
       isStatic: boolean = false): String {
     let chosenOverload = this.func.model.getResolvedOverload(call);
     var slotName = if (chosenOverload != null) {
-      propName + getSignatureKey(chosenOverload)
+      classMethodSlotName(propName, chosenOverload)
     } else {
       propName
     };
@@ -10675,7 +10675,7 @@ export final class FunctionLowerer {
         }
         slotName = getSpecializedName(propName, typeArguments as GrowableArray<Type>);
       } else if (miFt.overloads != null) {
-        slotName = propName + getSignatureKey(memberT);
+        slotName = classMethodSlotName(propName, memberT);
       }
     }
     var target: WasmFunction | null = null;
@@ -12006,7 +12006,7 @@ export final class FunctionLowerer {
     // plain name is unambiguous.
     let chosenFt = this.func.model.getResolvedOverload(idx);
     let mangled = if (chosenFt != null) {
-      '[]' + getSignatureKey(chosenFt)
+      classMethodSlotName('[]', chosenFt)
     } else {
       '[]'
     };
@@ -12510,7 +12510,7 @@ export final class FunctionLowerer {
     }
     let chosenFt = this.func.model.getResolvedOverload(assign);
     let mangled = if (chosenFt != null) {
-      '[]=' + getSignatureKey(chosenFt)
+      classMethodSlotName('[]=', chosenFt)
     } else {
       '[]='
     };
@@ -12552,7 +12552,7 @@ export final class FunctionLowerer {
       // and the write, so each evaluates once.
       let readFt = this.func.model.getResolvedOverload(idx);
       let readMangled = if (readFt != null) {
-        '[]' + getSignatureKey(readFt)
+        classMethodSlotName('[]', readFt)
       } else {
         '[]'
       };
@@ -12865,7 +12865,7 @@ export final class FunctionLowerer {
     var lookupName = propName;
     let chosenFt = this.func.model.getResolvedOverload(call);
     if (chosenFt != null) {
-      lookupName = propName + getSignatureKey(chosenFt);
+      lookupName = classMethodSlotName(propName, chosenFt);
     }
     let isGenericElem = elemType is TypeParameterType;
     var target: WasmFunction | null = null;
