@@ -113,6 +113,16 @@ export final class IdentityResolver {
   var readLimit: i64 = (64 * 1024) as i64;
   /** How long one read may take, from connecting to its last byte. */
   var readTimeout: TimeSpan = milliseconds(10000 as i64);
+  /**
+   * Resolves a handle in place of DNS and HTTPS, when set: answers the
+   * handle's DID, or null when it resolves to none. For a client that can
+   * read neither, such as a web page, which has no DNS and which a
+   * handle's own host seldom lets read its `/.well-known/atproto-did`. It
+   * can ask a service, such as an App View's
+   * `com.atproto.identity.resolveHandle`. What it answers is still checked
+   * to be a DID.
+   */
+  var handleResolver: ((handle: String) => Future<String | null>) | null = null;
 
   /** The DID document of `did`, a `did:plc` or `did:web`. */
   async resolveDid(did: String): Future<DidDocument> {
@@ -158,12 +168,18 @@ export final class IdentityResolver {
    * answers, as for a handle under `bsky.social`; if it has nothing
    * either, or cannot be reached, the resolver's failure is what is
    * thrown, since the handle may have a DNS record no one could read.
+   * With `handleResolver` set, that is asked instead of either.
    */
   async resolveHandle(handle: String): Future<String | null> {
     if (!isValidHandle(handle)) {
       throw new IdentityError(`not a handle: ${handle}`);
     }
     let name = normalizeHandle(handle);
+    let viaService = this.handleResolver;
+    if (viaService != null) {
+      let did = await viaService(name);
+      return if (did != null && isValidDid(did)) did else null;
+    }
     var fromDns: String | null = null;
     var dnsFailure: Error | null = null;
     try {

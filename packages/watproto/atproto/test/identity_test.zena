@@ -249,6 +249,27 @@ export let tests = suite('atproto/xrpc, atproto/identity and atproto/sync', () =
     server.close();
   });
 
+  test('resolves a handle through its handleResolver, in place of DNS and HTTPS', async (ctx): Future<void> => {
+    let world = new World();
+    let server = await startServer(world);
+    let resolver = resolverFor(originOf(server));
+    // DNS and HTTPS would both answer; the handle resolver is asked instead.
+    world.txt = `"did=did:plc:fromdnsfromdnsfromdnsfrom"`;
+    world.wellKnownDid = 'did:plc:fromhttpsfromhttpsfromht\n';
+    var asked = '';
+    resolver.handleResolver = async (handle: String): Future<String | null> => {
+      asked = handle;
+      return if (handle == 'atproto.com') DID else null;
+    };
+    equal(await resolver.resolveHandle('ATPROTO.com') as String, DID);
+    equal(asked, 'atproto.com');
+    isNull(await resolver.resolveHandle('nobody.example'));
+    // What it answers must be a DID.
+    resolver.handleResolver = async (handle: String): Future<String | null> => 'not a did';
+    isNull(await resolver.resolveHandle('atproto.com'));
+    server.close();
+  });
+
   test('resolves a handle through DNS, and through HTTPS when DNS has nothing', async (ctx): Future<void> => {
     let world = new World();
     let server = await startServer(world);
