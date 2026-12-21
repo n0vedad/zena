@@ -38,6 +38,7 @@ import {
   resolveTypeParameters
 } from './annotations.zena';
 import { typeOperatorTarget } from './declarations.zena';
+import { checkDistinctOverload } from './overloads.zena';
 import { checkFunctionExpression } from './functions.zena';
 import { ConditionNarrowings, getMemberPathKey, pathRootSymbolId } from './narrowing.zena';
 import {
@@ -1472,6 +1473,7 @@ export final class CheckerContext {
             if (ovType is FunctionType) {
               ovType.functionSymbolId = si.id;
               ovType.functionSymbolName = si.name;
+              checkDistinctOverload(this, resolvedList, ovType, si.name, ovFe.loc);
               resolvedList.push(ovType);
             }
           }

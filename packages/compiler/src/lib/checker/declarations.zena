@@ -41,6 +41,7 @@ import {
 } from './members.zena';
 import { prescanPendingFunctions } from './module.zena';
 import { branchDefinitelyExits } from './narrowing.zena';
+import { checkDistinctOverload } from './overloads.zena';
 import { registerOwnParamCandidates } from './ownership.zena';
 import { bindPattern } from './patterns.zena';
 import { isAssignableTo, isWellKnownClassType } from './relations.zena';
@@ -896,6 +897,7 @@ export function checkDeclareFunction(ctx: CheckerContext, df: DeclareFunction): 
         existingType.overloads = ovArray;
       }
       let ovs = existingType.overloads as GrowableArray<FunctionType>;
+      checkDistinctOverload(ctx, ovs, funcType, info.name, df.loc);
       ovs.push(funcType);
       ctx.setNodeType(df, funcType);
     } else {
@@ -1021,7 +1023,9 @@ export function checkInterfaceDeclaration(ctx: CheckerContext, id: InterfaceDecl
         if (ownMethodNames.has(methodName)) {
           let existing = ifaceType.members[methodName].type;
           if (existing is FunctionType) {
-            (existing.overloads ??= growable([existing])).push(ft);
+            let signatures = existing.overloads ??= growable([existing]);
+            checkDistinctOverload(ctx, signatures, ft, displayMemberName(methodName), ms.loc);
+            signatures.push(ft);
           }
         } else {
           ownMethodNames.add(methodName);

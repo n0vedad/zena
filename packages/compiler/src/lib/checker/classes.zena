@@ -37,7 +37,7 @@ import {
 } from './members.zena';
 import { DeferredModule, prescanPendingFunctions } from './module.zena';
 import {
-  findMatchingOverload, functionSignatures, hasSameSignature, overloadCandidates, signaturesMayOverlap
+  alignTypeParameters, checkDistinctOverload, findMatchingOverload, functionSignatures, hasSameSignature, overloadCandidates, signaturesMayOverlap
 } from './overloads.zena';
 import {
   checkBorrowDerivation, checkReceiverDeclaration, declaresOwningReceiver,
@@ -1057,6 +1057,8 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
   let ownMethodNames = new Set<String>();
   let ownStaticFieldNames = new Set<String>();
   let ownStaticMethodNames = new Set<String>();
+  let ownMethodSignatures = new HashMap<String, GrowableArray<FunctionType>>();
+  let ownStaticMethodSignatures = new HashMap<String, GrowableArray<FunctionType>>();
   let ownConstructorNames = new Set<String>();
   for (let member in cd.body) {
     match (member) {
@@ -1362,6 +1364,9 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
           let members = classType.memberTable(md.isStatic);
           let targetOwnFields = if (md.isStatic) ownStaticFieldNames else ownFieldNames;
           let targetOwnMethods = if (md.isStatic) ownStaticMethodNames else ownMethodNames;
+          // The signatures this class declares under the name, without the
+          // inherited ones a signature here may override.
+          let ownSignatures = if (md.isStatic) ownStaticMethodSignatures else ownMethodSignatures;
 
           if (md.isStatic && ownConstructorNames.has(methodName)) {
             ctx.error(
@@ -1478,6 +1483,13 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
                 mentionsTypeParams(methodType.returnType, scopedTypeParamsOf(classType)),
             md.loc);
 
+          if (let (true, earlier) = ownSignatures.get(methodName)) {
+            checkDistinctOverload(ctx, earlier, methodType, displayMemberName(methodName), md.loc);
+            earlier.push(methodType);
+          } else {
+            ownSignatures[methodName] = growable<FunctionType>([methodType]);
+          }
+
           if (targetOwnMethods.has(methodName)) {
             let existingInfo = members[methodName];
             let existing = existingInfo.type as FunctionType;
@@ -1505,6 +1517,24 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
                     DiagnosticCode.IncompatibleTypes,
                     md.loc
                   );
+                }
+                // Calls through the base type take the result as the base's
+                // return type, so an override may narrow it but not widen
+                // it (as an interface's implementation and a mixin's
+                // override are checked): `render(): TemplateValue` over
+                // `render(): TemplateResult` would trap at run time when it
+                // returned a value the base never promised.
+                if (superMethod !== narrowedEquality) {
+                  let ownReturn = alignTypeParameters(methodType, matchingSuper).returnType;
+                  let baseReturn = matchingSuper.returnType;
+                  if (!(ownReturn is ErrorType) && !(baseReturn is ErrorType) &&
+                      !isAssignableTo(ctx, ownReturn, baseReturn)) {
+                    ctx.error(
+                      `Method '${displayMemberName(methodName)}' returns '${typeToString(ownReturn)}', which is not assignable to '${typeToString(baseReturn)}' that the method it overrides returns.`,
+                      DiagnosticCode.IncompatibleTypes,
+                      md.loc
+                    );
+                  }
                 }
 
                 let newOverloads = new Array<FunctionType>();

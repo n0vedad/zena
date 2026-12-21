@@ -1,0 +1,82 @@
+// @mode: check
+// Overloads differ in their parameter lists: a second declaration with the
+// same parameter types is an error, wherever overloads are collected.
+function pick(a: i32): i32 {
+  return a;
+}
+
+function pick(a: i32): i32 { // @error: already declared with the same parameter types
+  return a + 1;
+}
+
+// A different parameter type is an overload.
+function pick(a: f64): i32 {
+  return 2;
+}
+
+// The return type does not tell two signatures apart.
+function pick(a: String): i32 {
+  return 3;
+}
+
+function pick(a: String): String { // @error: already declared with the same parameter types
+  return a;
+}
+
+@external("env", "show")
+declare function show(x: i32): void;
+// A declaration's location starts at its decorator.
+@external("env", "show2") // @error: already declared with the same parameter types
+declare function show(x: i32): void;
+
+class Printer {
+  print(v: i32): i32 {
+    return v;
+  }
+
+  print(v: i32): i32 { // @error: already declared with the same parameter types
+    return v;
+  }
+
+  print(v: String): i32 {
+    return 0;
+  }
+}
+
+interface Shape {
+  area(scale: f64): f64;
+  area(scale: f64): f64; // @error: already declared with the same parameter types
+  area(): f64;
+}
+
+// A subclass repeating an inherited signature overrides it, also beside an
+// overload of its own: no error.
+class Base {
+  updated(first: boolean): i32 {
+    return 1;
+  }
+}
+
+class Middle extends Base {
+  updated(): i32 {
+    return 2;
+  }
+}
+
+class Leaf extends Middle {
+  updated(first: boolean): i32 {
+    return 3;
+  }
+
+  updated(): i32 {
+    return 4;
+  }
+
+  static make(): i32 {
+    return 5;
+  }
+
+  static make(): i32 { // @error: already declared with the same parameter types
+    return 6;
+  }
+}

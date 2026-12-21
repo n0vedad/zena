@@ -146,7 +146,35 @@ export function functionSignatures(t: Type): Array<Type> {
   return signatures;
 }
 
-export function findMatchingOverload(
+
+
+/**
+ * Reports `added`, a further signature for `name`, when its parameter types
+ * repeat those of one of `earlier`, the signatures declared for `name` in the
+ * same scope before it (a signature that repeats an inherited one overrides
+ * it, so inherited ones are not among them). Overloads have different
+ * parameter lists (the language reference's "Function Overloading" and
+ * "Method Overloading"); a repeat could never be called, and before this
+ * check the first declaration silently won.
+ */
+export function checkDistinctOverload(
+  ctx: CheckerContext,
+  earlier: Array<FunctionType>,
+  added: FunctionType,
+  name: String,
+  loc: SourceLocation | null
+): void {
+  for (let signature in earlier) {
+    if (hasSameSignature(signature, added)) {
+      ctx.error(
+        `'${name}' is already declared with the same parameter types.`,
+        DiagnosticCode.DuplicateDeclaration,
+        loc
+      );
+      return;
+    }
+  }
+}export function findMatchingOverload(
   method: FunctionType,
   signature: FunctionType
 ): FunctionType | null {
