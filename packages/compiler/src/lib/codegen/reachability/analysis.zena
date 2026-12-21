@@ -6393,7 +6393,8 @@ export final class ReachabilityAnalysis implements ReachabilityContext {
                   if (!visitor.tryDriveFromOpenSummary(decl.func, model, resolver, null, null)) {
                     visitor.discoverNodeTypes(decl, model, resolver);
                   }
-                } else if (decl is VariableDeclaration && decl.init is FunctionExpression && model.symbolDependencies.has(symId)) {
+                } else if (decl is VariableDeclaration && decl.kind == 'let' &&
+                    decl.init is FunctionExpression && model.symbolDependencies.has(symId)) {
                   visitor.discoverVariableDeclaration(symId, decl, model);
                   funcExpr = decl.init;
                   if (!visitor.tryDriveFromOpenSummary(decl.init, model, resolver, null, null)) {
@@ -6410,7 +6411,7 @@ export final class ReachabilityAnalysis implements ReachabilityContext {
                     visitor.discoverFunctionDeclaration(symId, decl, model);
                   } else if (decl is VariableDeclaration) {
                     visitor.discoverVariableDeclaration(symId, decl, model);
-                    if (decl.init is FunctionExpression) {
+                    if (decl.kind == 'let' && decl.init is FunctionExpression) {
                       funcExpr = decl.init;
                     }
                   } else if (decl is ModuleAccessorDeclaration) {
