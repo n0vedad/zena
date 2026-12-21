@@ -20,8 +20,15 @@ export class XrpcError extends Error {
   status: i32;
   /** The error name the server gave, such as `RecordNotFound`, or an empty string. */
   error: String;
+  /**
+   * The server's own message about the failure, as it came, or an empty
+   * string: what a client shows (`@atproto/xrpc`'s `XRPCError.message`),
+   * where `message` also names the call for logs.
+   */
+  detail: String;
 
-  new(status: i32, error: String, message: String) : status = status, error = error, super(message);
+  new(this.status, this.error, message: String, this.detail = '')
+      : super(message);
 }
 
 /**
@@ -161,12 +168,14 @@ export final class XrpcClient {
 
   /**
    * Calls a procedure with a JSON body, or none when `input` is null, and
-   * returns its JSON answer, or null when it has none.
+   * returns its JSON answer, or null when it has none, sending `headers`
+   * too, such as an `atproto-proxy`.
    */
-  async procedure(nsid: String, input: JsonValue, params: Array<(String, String)> | null = null): Future<JsonValue> {
+  async procedure(nsid: String, input: JsonValue, params: Array<(String, String)> | null = null,
+      headers: Array<(String, String)> | null = null): Future<JsonValue> {
     let body: String | null = if (input == null) null else stringify(input);
     let contentType: String | null = if (input == null) null else 'application/json';
-    let response = await this.#send('POST', this.#url(nsid, params), contentType, body, null);
+    let response = await this.#send('POST', this.#url(nsid, params), contentType, body, headers);
     let answer = await checkAnswer(nsid, response);
     let text = await answer.text();
     return if (text.length == 0) null else parseJson(text);
@@ -191,6 +200,7 @@ async function checkAnswer(nsid: String, response: Own<Response>): Future<Own<Re
   }
   let status = response.status;
   var error = '';
+  var detail = '';
   var message = `${nsid} failed with HTTP ${status}`;
   try {
     let json = parseJson(await response.text());
@@ -200,13 +210,14 @@ async function checkAnswer(nsid: String, response: Own<Response>): Future<Own<Re
         error = name;
         message = `${nsid} failed: ${name}`;
       }
-      let detail = json['message'];
-      if (detail is String) {
-        message = `${message}: ${detail}`;
+      let text = json['message'];
+      if (text is String) {
+        detail = text;
+        message = `${message}: ${text}`;
       }
     }
   } catch (e) {
     // Not JSON: keep the status alone.
   }
-  throw new XrpcError(status, error, message);
+  throw new XrpcError(status, error, message, detail);
 }
