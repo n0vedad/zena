@@ -1084,6 +1084,22 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
         // intermediate class carries it (docs/design/decorators.md).
         if (fd.decorators.length > 0 &&
             applyFieldDecorators(ctx, classType, fd, fieldName, fieldType)) {
+          // Its name is still declared by this class body: a method, an
+          // accessor or another field of the same name conflicts with it.
+          if (ownFieldNames.has(fieldName)) {
+            ctx.error(
+              `Duplicate field '${displayMemberName(fieldName)}' in class '${className}'.`,
+              DiagnosticCode.DuplicateField,
+              fd.loc
+            );
+          } else if (ownMethodNames.has(fieldName)) {
+            ctx.error(
+              `Field '${displayMemberName(fieldName)}' conflicts with method '${displayMemberName(fieldName)}'.`,
+              DiagnosticCode.DuplicateDeclaration,
+              fd.loc
+            );
+          }
+          ownFieldNames.add(fieldName);
           continue;
         }
 
