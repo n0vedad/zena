@@ -4003,10 +4003,12 @@ export final class ReachabilityVisitor implements ReachabilityVisitorInterface {
     if (!allowDeclaring) {
       return false;
     }
-    var openCt = classType;
-    while (openCt != null && openCt.genericSource != null) {
-      openCt = openCt.genericSource;
+    var generic = classType;
+    while (generic != null && generic.genericSource != null) {
+      generic = generic.genericSource;
     }
+    // A `let`, so that the closures below see its null checks.
+    let openCt = generic;
     let openDecl: ClassType | null = if (declaringType != null && declaringType !== classType) {
       declaringType.canonical()
     } else {

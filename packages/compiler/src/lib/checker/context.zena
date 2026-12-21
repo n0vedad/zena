@@ -3539,8 +3539,8 @@ export final class CheckerContext {
     start.id = this.newFlowId();
     // A nested body's walk may continue at its creation site: the
     // narrowings that held where the closure was written are what its
-    // captures see. (Deferred execution can invalidate them — the
-    // pre-graph behavior, kept.)
+    // `let` captures see. A `var` can be assigned before the body
+    // runs, so the walk stops here for one (`#mutableBindings`).
     start.enclosing = saved.current;
     start.sharesThis = sharesThis;
     this.#currentFlow = start;
@@ -4030,15 +4030,18 @@ export final class CheckerContext {
         case FlowStart as st: {
           // The root's declaring body's entry has seen everything that
           // could narrow the subject; only a capture keeps looking
-          // outward. A `this`-rooted path stops where `this` stops: at
-          // a method or accessor root — only a closure that shares its
-          // `this` keeps looking outward.
+          // outward, and only of a `let`: the nested body runs later,
+          // and a `var` may have been assigned by then. A `this`-rooted
+          // path stops where `this` stops: at a method or accessor
+          // root — only a closure that shares its `this` keeps looking
+          // outward.
           if ((s.root as i32) >= 0) {
             if (let (true, bodyId) = this.#bindingBodyStart.get(s.root as i32)) {
               if (bodyId == st.id) { return s.fallback; }
             } else {
               return s.fallback;
             }
+            if (this.#mutableBindings.has(s.root as i32)) { return s.fallback; }
           } else if (!st.sharesThis) {
             return s.fallback;
           }

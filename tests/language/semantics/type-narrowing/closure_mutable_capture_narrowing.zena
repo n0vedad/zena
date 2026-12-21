@@ -1,0 +1,101 @@
+// @mode: check
+// A nested body runs later than where it is written: a closure when it is
+// called, a function when it is called. A `var` it reads can be assigned
+// in between, so what narrowed the `var` where the body was written does
+// not hold in it. A `let` cannot change, and keeps its narrowing.
+
+class Box {
+  var v: i32 = 42;
+}
+
+let mayBox = (): Box | null => null;
+
+var shown: Box | null = null;
+
+// The original repro: an assignment narrows the global, and a closure
+// written after it would read it as non-null even once it is null again.
+function attach(): () => i32 {
+  shown = new Box();
+  return () => {
+    // @error: Object may be null when accessing 'v'.
+    return shown.v;
+  };
+}
+
+// The same with a guard.
+function guarded(): () => i32 {
+  if (shown != null) {
+    return () => {
+      // @error: Object may be null when accessing 'v'.
+      return shown.v;
+    };
+  }
+  return () => 0;
+}
+
+// A module-level function reads a global as declared, not as its
+// initializer left it: any function may have assigned it since.
+var preset: Box | null = new Box();
+function readLater(): i32 {
+  // @error: Object may be null when accessing 'v'.
+  return preset.v;
+}
+function clearPreset(): void {
+  preset = null;
+}
+
+// A captured local `var` is shared with the closure: an assignment after
+// the closure was made is what the closure sees.
+let capturedLocal = (b: Box | null): () => i32 => {
+  var x = b;
+  if (x != null) {
+    let f = () => {
+      // @error: Object may be null when accessing 'v'.
+      return x.v;
+    };
+    x = mayBox();
+    return f;
+  }
+  return () => 0;
+};
+
+// A member path rooted at a `var` is un-narrowed the same way.
+class Holder {
+  inner: Box | null;
+  new(this.inner);
+}
+let capturedPath = (h: Holder): () => i32 => {
+  var y = h;
+  if (y.inner != null) {
+    return () => {
+      // @error: Object may be null when accessing 'v'.
+      return y.inner.v;
+    };
+  }
+  return () => 0;
+};
+
+// A `let` never changes: its narrowing holds in the closure.
+let capturedLet = (b: Box | null): () => i32 => {
+  let x = b;
+  if (x != null) {
+    return () => x.v;
+  }
+  return () => 0;
+};
+
+// The closure's own guard narrows the global as usual.
+let ownGuard = (): i32 => {
+  let s = shown;
+  if (s != null) {
+    return s.v;
+  }
+  return 0;
+};
+
+// Within the body that declares the `var`, narrowing works as before.
+let sameBody = (): i32 => {
+  var x: Box | null = null;
+  x = new Box();
+  return x.v;
+};
