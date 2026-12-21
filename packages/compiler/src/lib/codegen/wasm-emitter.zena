@@ -136,6 +136,8 @@ export interface WasmEmitter {
   emitRefCastNull(typeIndex: i32): void;
   emitRefTest(typeIndex: i32): void;
   emitRefTestNull(typeIndex: i32): void;
+  /** `ref.test (ref null eq)`: whether a value can be compared by `ref.eq` (null included). */
+  emitRefTestEqNull(): void;
   emitRefNull(heapType: i32): void;
   emitAnyConvertExtern(): void;
   emitExternConvertAny(): void;

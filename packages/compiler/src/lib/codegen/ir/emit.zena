@@ -2023,6 +2023,7 @@ export final class ZirFunctionEmitter {
         this.#requireIndexed(rn.target, 'ref.test null');
         this.emitter.emitRefTestNull(rn.target.index);
       }
+      case ValTypeEqRef: { this.emitter.emitRefTestEqNull(); }
       case _: {
         throw new Error('zir emit: ref.test target kind');
       }

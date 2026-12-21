@@ -1,0 +1,27 @@
+// @mode: run
+// @result: 0
+// Regression test: `ref.eq` takes only `eq` references, and an `anyref` case
+// field (like `===` on `anyref` operands) emitted it on the field as it was,
+// which the engine refused to compile. Such a field now compares by identity
+// once both values are `eq` references, null included.
+class Holder(value: anyref, n: i32)
+class MaybeHolder(value: anyref | null, n: i32)
+class Plain(v: i32)
+
+function same(a: anyref | null, b: anyref | null) {
+  return a === b;
+}
+
+export function main(): i32 {
+  let p = new Plain(1);
+  if (!same(p, p)) { return 1; }
+  if (same(p, new Plain(1))) { return 2; }
+  if (!same(null, null)) { return 3; }
+  if (same(p, null)) { return 4; }
+  if (new Holder(p, 1) != new Holder(p, 1)) { return 5; }
+  if (new Holder(p, 1) == new Holder(new Plain(1), 1)) { return 6; }
+  if (new Holder(p, 1) == new Holder(p, 2)) { return 7; }
+  if (new MaybeHolder(null, 1) != new MaybeHolder(null, 1)) { return 8; }
+  if (new MaybeHolder(p, 1) == new MaybeHolder(null, 1)) { return 9; }
+  return 0;
+}

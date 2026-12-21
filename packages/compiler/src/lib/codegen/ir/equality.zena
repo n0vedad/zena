@@ -571,7 +571,45 @@ function synthFieldEq(cx: LoweringContext, f: WasmField, a: i32, b2: i32) {
     }
   }
   // Fallback: reference identity (also covers arrays/closures).
-  return cx.b.emit(IrOp.ref_eq, i32vt, a, b2);
+  return lowerRefIdentity(cx, a, b2);
+}
+
+/**
+ * Reference identity of two case fields. `ref.eq` takes only `eq` references, so
+ * an `anyref` operand (a host value, say) is tested first: two `eq`
+ * references (null among them) compare by identity, and a reference
+ * outside `eq` has no identity Wasm can compare, so it is equal to
+ * nothing.
+ */
+function lowerRefIdentity(cx: LoweringContext, a: i32, b2: i32): i32 {
+  let i32vt = new ValTypeI32() as ValType;
+  let aAny = cx.valueTypeOf(a) is ValTypeAnyRef;
+  let bAny = cx.valueTypeOf(b2) is ValTypeAnyRef;
+  if (!aAny && !bAny) {
+    return cx.b.emit(IrOp.ref_eq, i32vt, a, b2);
+  }
+  let eqVt = new ValTypeEqRef() as ValType;
+  let eqType = cx.b.internType(eqVt);
+  let one = cx.b.constI32(1, i32vt);
+  let aEq = if (aAny) cx.b.emit(IrOp.ref_test, i32vt, a, eqType) else one;
+  let bEq = if (bAny) cx.b.emit(IrOp.ref_test, i32vt, b2, eqType) else one;
+  let bothEq = cx.b.binary(IrOp.i32_and, i32vt, aEq, bEq);
+  let compareB = cx.b.newBlock();
+  let unequalB = cx.b.newBlock();
+  let merge = cx.b.newBlock();
+  let res = cx.b.blockParam(merge, i32vt);
+  cx.b.brIf(bothEq, compareB, noValues(), unequalB, noValues());
+
+  cx.b.switchTo(unequalB);
+  cx.b.br(merge, oneValue(cx.b.constI32(0, i32vt)));
+
+  cx.b.switchTo(compareB);
+  let left = if (aAny) cx.b.emit(IrOp.ref_cast, eqVt, a, eqType) else a;
+  let right = if (bAny) cx.b.emit(IrOp.ref_cast, eqVt, b2, eqType) else b2;
+  cx.b.br(merge, oneValue(cx.b.binary(IrOp.ref_eq, i32vt, left, right)));
+
+  cx.b.switchTo(merge);
+  return res;
 }
 
 /** Field-wise hash for the synthesized case-class hashCode. */

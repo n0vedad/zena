@@ -640,6 +640,11 @@ export final class WatEmitter implements WasmEmitter {
     this.sb.append('ref.test_null ').append(i32ToString(typeIndex)).append('\n');
   }
 
+  emitRefTestEqNull(): void {
+    this.indent();
+    this.sb.append('ref.test (ref null eq)\n');
+  }
+
   emitI32Const(value: i32): void {
     this.indent();
     this.sb.append('i32.const ').append(i32ToString(value)).append('\n');
