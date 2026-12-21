@@ -1527,4 +1527,15 @@ let tests = suite('lint', () => {
     isTrue(report.errorsBefore.length > 0);
     isTrue(!report.changed);
   });
+
+  test('a file is checked on the project\'s target', async (t) => {
+    // `replaceAll` is a string method of the JS targets alone.
+    let source = 'export function run(s: String): String {\n  return s.replaceAll(\'a\', \'b\');\n}\n';
+    let options = new LintOptions(allRules());
+    let onJs = await lintSource(new Project('packages/stdlib/zena', null, 'zena-js'), VIRTUAL_PATH, source, options);
+    equal(onJs.failure, null);
+    equal(onJs.errorsBefore.length, 0, 'checks on zena-js');
+    let onComponent = await lint(source);
+    isTrue(onComponent.errorsBefore.length > 0, 'does not check on zena-component');
+  });
 });

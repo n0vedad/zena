@@ -305,6 +305,10 @@ function describe() {
           'only' => {help: 'Run only these rules, comma-separated'},
           'skip' => {help: 'Run every rule but these, comma-separated'},
           'list-rules' => {type: OptionType.Flag, help: 'Print the rules'},
+          'target' => {
+            abbr: 't',
+            help: 'The target the files are checked on: zena-component (default), component, core, js, or zena-js',
+          },
         },
       },
       'fmt' => {
