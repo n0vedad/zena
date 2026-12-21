@@ -34,3 +34,12 @@ final extension class Instant on i64 {}
 let inst = 5 as i64 as Instant;
 let j = inst == null; // @error: cannot apply operator
 let k = null != inst; // @error: cannot apply operator
+
+// An inline value, such as the `(true, T) | (false, _)` a lookup answers
+// with, is never null: the test is meant as "holds a value", which the
+// destructuring `if` says. Lowering it had crashed the compiler.
+function lookup(): inline (true, String) | inline (false, _) {
+  return (true, 'x');
+}
+let l = lookup() != null; // @error: is an inline value and never null
+let m = null == lookup(); // @error: is an inline value and never null
