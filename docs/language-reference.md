@@ -5711,6 +5711,9 @@ class MultiMap {
 
 #### Inheritance and Overloading
 
+An override may narrow the return type it inherits, and may not widen it: a
+call through the base class takes the result as the base's type.
+
 Subclasses can override specific overloads while inheriting others:
 
 ```zena

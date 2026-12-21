@@ -1,0 +1,36 @@
+// @mode: check
+// An override may narrow the return type it inherits, never widen it:
+// a call through the base type takes the result as the base's type.
+class Shape { }
+class Circle extends Shape { }
+
+abstract class Factory {
+  abstract make(): Shape;
+  name(): String { return 'factory'; }
+}
+
+class Narrowing extends Factory {
+  make(): Circle { return new Circle(); }
+}
+
+class Inherits extends Factory {
+  // Unannotated: it returns what the overridden method returns.
+  make() { return new Circle(); }
+}
+
+class Widening extends Factory {
+  make(): Shape | null { return null; } // @error: returns 'Shape?', which is not assignable to 'Shape'
+  name(): String | null { return null; } // @error: returns 'String?', which is not assignable to 'String'
+}
+
+class Box<T extends anyref> {
+  get(): T | null { return null; }
+}
+
+class StringBox extends Box<String> {
+  get(): String { return ''; }
+}
+
+class Loose extends Box<String> {
+  get(): Shape | null { return null; } // @error: returns 'Shape?', which is not assignable to 'String?'
+}

@@ -45,8 +45,8 @@ import {
 } from './members.zena';
 import { DeferredModule, prescanPendingFunctions } from './module.zena';
 import {
-  findMatchingOverload, functionSignatures, hasSameSignature, overloadCandidates,
-  rejectRepeatedSignature, signaturesMayOverlap
+  alignTypeParameters, findMatchingOverload, functionSignatures, hasSameSignature,
+  overloadCandidates, rejectRepeatedSignature, signaturesMayOverlap
 } from './overloads.zena';
 import {
   checkBorrowDerivation, checkReceiverDeclaration, declaresOwningReceiver,
@@ -1572,6 +1572,24 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
                     DiagnosticCode.IncompatibleTypes,
                     md.loc
                   );
+                }
+                // Calls through the base type take the result as the base's
+                // return type, so an override may narrow it but not widen
+                // it (as an interface's implementation and a mixin's
+                // override are checked): `render(): TemplateValue` over
+                // `render(): TemplateResult` would trap at run time when it
+                // returned a value the base never promised.
+                if (superMethod !== narrowedEquality) {
+                  let ownReturn = alignTypeParameters(methodType, matchingSuper).returnType;
+                  let baseReturn = matchingSuper.returnType;
+                  if (!(ownReturn is ErrorType) && !(baseReturn is ErrorType) &&
+                      !isAssignableTo(ctx, ownReturn, baseReturn)) {
+                    ctx.error(
+                      `Method '${displayMemberName(methodName)}' returns '${typeToString(ownReturn)}', which is not assignable to '${typeToString(baseReturn)}' that the method it overrides returns.`,
+                      DiagnosticCode.IncompatibleTypes,
+                      md.loc
+                    );
+                  }
                 }
 
                 // The signatures the class has: this one, and every
