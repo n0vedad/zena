@@ -112,6 +112,22 @@ export function lowerLetCondition(cx: LoweringContext, lpc: LetPatternCondition)
     binds.subjectType = cx.substitutedNodeType(lpc.init);
     return binds;
   }
+  // A tuple pattern against a boxed tuple that may be null
+  // (`(A, B) | null`): it matches a value that is not null, its tests
+  // and bindings deferring into the taken block, as a record pattern's
+  // do. (The multi-value protocol below reads a flag first, which such
+  // a value does not have.)
+  let tupleInit = cx.substitutedNodeType(lpc.init);
+  if (tupleInit != null && heldInline(cx, lpc.init) == null) {
+    let nonNull = soleNonNullMember(unwrapAliases(tupleInit));
+    if (nonNull != null && unwrapAliases(nonNull) is TupleType) {
+      let value = lowerExpr(cx, lpc.init, null);
+      let isNull = cx.b.emit(IrOp.ref_is_null, new ValTypeI32(), value, -1);
+      let cond = cx.b.emit(IrOp.i32_eqz, new ValTypeI32(), isNull, -1);
+      return new LetCondBinds(cond, new Array<Symbol>(), new Array<i32>(),
+          new Array<ValType>(), growable<Node>([pat]), growable<i32>([value]));
+    }
+  }
   // One value per element, a nested tuple pattern at a nested inline
   // position read leaf by leaf.
   let elements = new Array<Node | null>();

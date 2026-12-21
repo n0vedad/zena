@@ -1,0 +1,26 @@
+// @mode: run
+// @result: 321
+
+// A tuple pattern against a boxed tuple that may be null matches only a
+// value that is not null, and binds its elements.
+function pick(n: i32): (i32, i32, String) | null {
+  if (n > 0) {
+    return (n, n * 10, 'x');
+  }
+  return null;
+}
+
+export function main(): i32 {
+  var total = 0;
+  if (let (a, b, s) = pick(3)) {
+    if (s == 'x') {
+      total += a * 100 + b - 9;
+    }
+  }
+  if (let (a, _, _) = pick(0)) {
+    total += a + 1000;
+  } else {
+    total += 0;
+  }
+  return total;
+}
