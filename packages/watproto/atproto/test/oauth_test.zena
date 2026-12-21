@@ -9,7 +9,9 @@ import {equal, isTrue, throws} from 'zena:assert';
 import {hex} from 'zena:encoding';
 import {JsonObject, parseJson, stringify} from 'zena:json';
 import {DpopKey} from 'atproto/dpop';
-import {AuthorizationServer, OAuthSession, pkceChallenge, randomToken} from 'atproto/oauth';
+import {
+  AuthorizationServer, OAuthClient, OAuthSession, PendingAuthorization, pkceChallenge, randomToken,
+} from 'atproto/oauth';
 
 let KEY = hex.decode('c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721');
 let ISSUER = 'https://pds.example';
@@ -78,6 +80,29 @@ export let tests = suite('OAuth', () => {
     equal(headers[0], ('authorization', 'DPoP access-1'));
     throws(() => {
       OAuthSession.fromJson(parseJson('{"did": "did:plc:alicealicealicealicealic"}'));
+    });
+  });
+
+  test('a sign-in is kept across the redirect and read back, key and all', (ctx) => {
+    let server = AuthorizationServer.fromMetadata(metadata(), ISSUER);
+    let client = new OAuthClient('http://localhost?scope=atproto', 'http://127.0.0.1:8765/oauth/callback',
+        'atproto');
+    let pending = new PendingAuthorization(client, 'did:plc:alicealicealicealicealic', 'alice.test', ISSUER,
+        server, 'state-1', `${ISSUER}/oauth/authorize?request_uri=x`, 'verifier-1', new DpopKey(KEY));
+    let read = PendingAuthorization.fromJson(parseJson(stringify(pending.toJson())));
+    equal(read.client.clientId, 'http://localhost?scope=atproto');
+    equal(read.client.redirectUri, 'http://127.0.0.1:8765/oauth/callback');
+    equal(read.client.scope, 'atproto');
+    equal(read.did, pending.did);
+    equal(read.handle as String, 'alice.test');
+    equal(read.pds, ISSUER);
+    equal(read.state, 'state-1');
+    equal(read.url, pending.url);
+    equal(read.server.tokenEndpoint, `${ISSUER}/oauth/token`);
+    // The verifier and key are private; they are kept as written.
+    equal(stringify(read.toJson()), stringify(pending.toJson()));
+    throws(() => {
+      PendingAuthorization.fromJson(parseJson('{"did": "did:plc:alicealicealicealicealic"}'));
     });
   });
 });

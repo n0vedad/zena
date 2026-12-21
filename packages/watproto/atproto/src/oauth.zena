@@ -330,10 +330,8 @@ export final class PendingAuthorization {
   #key: DpopKey;
   #nonces: Nonces;
 
-  new(client: OAuthClient, did: String, handle: String | null, pds: String, server: AuthorizationServer,
-      state: String, url: String, verifier: String, key: DpopKey, nonces: Nonces)
-      : client = client, did = did, handle = handle, pds = pds, server = server, state = state, url = url,
-        #verifier = verifier, #key = key, #nonces = nonces;
+  new(this.client, this.did, this.handle, this.pds, this.server,
+      this.state, this.url, this.#verifier, this.#key, this.#nonces = new Nonces());
 
   /**
    * Trades the code the redirect brought for tokens: `finishAuthorization`
@@ -350,6 +348,49 @@ export final class PendingAuthorization {
         this.did, this.server.issuer);
     return new OAuthSession(this.did, this.handle, this.pds, this.server, this.client.clientId, this.#key,
         tokens.access, tokens.refresh, tokens.expiresAt, tokens.scope, this.#nonces);
+  }
+
+  /**
+   * The sign-in as JSON, for a client that does not outlive the redirect,
+   * such as a web page, which the authorization server's redirect loads
+   * anew. It holds the PKCE verifier and the DPoP key, so whoever keeps it
+   * keeps it secret. The DPoP nonces are left out: a server that wants a
+   * fresh one says so, and the request is sent again with it.
+   */
+  toJson(): JsonObject {
+    let json = new JsonObject();
+    json['clientId'] = this.client.clientId;
+    json['redirectUri'] = this.client.redirectUri;
+    json['scope'] = this.client.scope;
+    json['did'] = this.did;
+    let handle = this.handle;
+    if (handle != null) {
+      json['handle'] = handle;
+    }
+    json['pds'] = this.pds;
+    json['server'] = this.server.toJson();
+    json['state'] = this.state;
+    json['url'] = this.url;
+    json['verifier'] = this.#verifier;
+    json['dpopKey'] = this.#key.toJson();
+    return json;
+  }
+
+  /** Reads a sign-in `toJson` wrote. Throws `OAuthError`, or `DpopError` for its key. */
+  static fromJson(json: JsonValue): PendingAuthorization {
+    if (!(json is JsonObject)) {
+      throw new OAuthError('a stored sign-in is not a JSON object');
+    }
+    let object = json;
+    let did = text(object, 'did');
+    if (!isValidDid(did)) {
+      throw new OAuthError('a stored sign-in has no DID');
+    }
+    let handle = object['handle'];
+    let client = new OAuthClient(text(object, 'clientId'), text(object, 'redirectUri'), text(object, 'scope'));
+    return new PendingAuthorization(client, did, if (handle is String) handle else null, text(object, 'pds'),
+        AuthorizationServer.fromJson(object['server']), text(object, 'state'), text(object, 'url'),
+        text(object, 'verifier'), DpopKey.fromJson(object['dpopKey']));
   }
 }
 
@@ -605,5 +646,5 @@ function text(object: JsonObject, name: String): String {
   if (value is String) {
     return value;
   }
-  throw new OAuthError(`a stored session has no ${name}`);
+  throw new OAuthError(`a stored session or sign-in has no ${name}`);
 }
