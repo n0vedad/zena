@@ -1,0 +1,29 @@
+// @mode: check
+// Indexing a value that may be null needs `?[` or a null check, as a member
+// access needs `?.`. A write through one had passed the checker and failed in
+// the code generator.
+class Table {
+  var n: i32 = 0;
+  operator [](i: i32): i32 { return this.n + i; }
+  operator []=(i: i32, v: i32): void { this.n = v + i; }
+}
+
+function read(t: Table | null): i32 {
+  return t[0]; // @error: Object may be null when indexing
+}
+
+function write(t: Table | null): void {
+  t[0] = 3; // @error: Object may be null when indexing
+}
+
+function guarded(t: Table | null): i32 {
+  if (t == null) {
+    return 0;
+  }
+  t[0] = 3;
+  return t[0];
+}
+
+function optional(t: Table | null): i32 {
+  return t?[0] ?? -1;
+}

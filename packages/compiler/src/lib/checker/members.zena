@@ -1529,6 +1529,18 @@ export function checkIndexExpression(
     return createUnionType(types);
   }
 
+  // As for a member access: indexing a value that may be null needs
+  // `?[`. Without this, a write through a nullable receiver passed the
+  // checker and failed in the code generator ("index setter not found").
+  if (isNullable && !(resultType is ErrorType)) {
+    ctx.error(
+      "Object may be null when indexing; use '?[' or check for null first.",
+      DiagnosticCode.TypeMismatch,
+      loc
+    );
+    return new ErrorType();
+  }
+
   return resultType;
 }
 
