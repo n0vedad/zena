@@ -1,0 +1,34 @@
+// @mode: run
+// @invoke: main
+// @result: 42
+
+// An interpolated value of a refinement type is boxed as the type before
+// `where`. A growable array's `length` is one (`NonNegative`).
+import { TemplateStringsArray } from 'zena:core';
+
+type Value = String | Box<i32> | Box<boolean>;
+type Percent = i32 where (self >= 0 && self <= 100);
+type Low = Percent where (self < 50);
+type Yes = boolean where (self);
+
+let sum = (strings: TemplateStringsArray, values: FixedArray<Value>): i32 => {
+  var total = 0;
+  for (let value in values) {
+    if (value is Box<i32>) {
+      total += value.value;
+    } else if (value is Box<boolean>) {
+      total += if (value.value) 1 else 0;
+    }
+  }
+  return total;
+};
+
+export let main = (): i32 => {
+  let names = new GrowableArray<String>();
+  names.push('a');
+  let percent: Percent = 30;
+  let low: Low = 10;
+  let yes: Yes = true;
+  // 1 + 30 + 10 + 1
+  return sum`${names.length} ${percent} ${low} ${yes}`;
+};
