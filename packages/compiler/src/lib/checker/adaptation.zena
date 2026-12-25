@@ -1,6 +1,6 @@
 import { BlockStatement, Expression, ExpressionStatement, Node } from '../ast.zena';
 import {
-  ArrayType as ArrayT, BoolLiteralType, BooleanType, ClassType, ErrorType, FunctionType, HoleType, InlineTupleType as InlineTupleT, InterfaceType, RecordType as RecordT, TupleType as TupleT, Type, TypeParameterType, UnionType as UnionT, baseType, declaringModuleOf, holdsOwner, instantiateClassType, isNullableType, isNumericType, isOwnershipWrapper, ownershipHandleInner, typeContainsTypeParameter, typeToString, unwrapAliases
+  ArrayType as ArrayT, BoolLiteralType, BooleanType, ClassType, ErrorType, FunctionType, HoleType, InlineTupleType as InlineTupleT, InterfaceType, RecordType as RecordT, TupleType as TupleT, Type, TypeParameterType, UnionType as UnionT, baseType, declaringModuleOf, holdsOwner, instantiateClassType, isNullableType, isNumericType, isOwnershipWrapper, ownershipHandleInner, refinementBase, typeContainsTypeParameter, typeToString, unwrapAliases
 } from '../types.zena';
 import { BoxAdaptation, FunctionAdaptationDependency, TupleWidening } from '../semantic-model.zena';
 import { DiagnosticCode } from '../diagnostics.zena';
@@ -212,7 +212,9 @@ function noteErasedRecord(ctx: CheckerContext, rec: RecordT): void {
  * expression names the class.
  */
 export function boxForTemplateValue(ctx: CheckerContext, primitive: Type, valueType: Type): BoxAdaptation | null {
-  let base = baseType(primitive);
+  // A refinement of a primitive (`NonNegative`, the type of an array's
+  // `length`) is boxed as the type before `where`.
+  let base = baseType(refinementBase(primitive));
   if (!(isNumericType(base) || base is BooleanType) || typeContainsTypeParameter(base)) {
     return null;
   }

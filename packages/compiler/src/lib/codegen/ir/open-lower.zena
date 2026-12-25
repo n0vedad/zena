@@ -6013,14 +6013,16 @@ final class OpenFunctionLowerer {
       case QuantifierExpression as qe: this.#lowerQuantifier(qe)
       case _: this.#bail('unsupported expression')
     };
+    // The conditions of the expression's type hold for the value as
+    // written, not for the box or the interface it is adapted to.
+    if (this.reachable && result >= 0) {
+      this.#lowerValueRefinement(expr, result);
+    }
     let adapted = if (this.reachable && result >= 0) {
       this.#applyAllAdaptations(expr, result, skipIfaceAdapt)
     } else {
       result
     };
-    if (this.reachable && adapted >= 0) {
-      this.#lowerValueRefinement(expr, adapted);
-    }
     this.b.sourceNode = prevNode;
     return adapted;
   }
