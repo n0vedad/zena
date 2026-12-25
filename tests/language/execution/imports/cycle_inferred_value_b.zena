@@ -1,0 +1,7 @@
+import { doubled } from './cycle_inferred_value_c.zena';
+
+export let limit = 10;
+export let names = ['a', 'b'];
+export let table = new Map<String, i32>();
+
+export function first(): i32 { return doubled() + limit; }

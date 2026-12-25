@@ -1,0 +1,15 @@
+import { limit, names as labels, table, first } from './cycle_inferred_value_b.zena';
+
+class Settings {
+  size = limit;
+}
+
+export function doubled(): i32 {
+  table['x'] = limit;
+  return limit * 2;
+}
+
+// 20 + 10, 2 and 10
+export function total(): i32 {
+  return first() + labels.length + table['x'] + new Settings().size - limit;
+}

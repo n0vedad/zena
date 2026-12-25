@@ -805,12 +805,21 @@ case _: {
                       // registered: left unbound here, and resolved the
                       // same way at its first use, by which time the
                       // origin has registered (resolveIdentifierInternal).
+                      // So is a value without a type annotation from
+                      // earlier in the cycle: its type comes from its
+                      // initializer, and the origin's bodies are checked
+                      // before this module's.
                       // Anything else is an error the cycle rules have
                       // already reported.
                       let origin = valueExport.resolveTarget();
-                      let laterForFn = ctx.cyclicLaterPaths;
-                      let deferred = origin.isFunctionBinding && laterForFn != null &&
-                          laterForFn.has(origin.modulePath);
+                      let laterPaths = ctx.cyclicLaterPaths;
+                      let comesLater = laterPaths != null &&
+                          laterPaths.has(origin.modulePath);
+                      let cyclePaths = ctx.cyclicRecheckPaths;
+                      let inCycle = cyclePaths != null &&
+                          cyclePaths.has(origin.modulePath);
+                      let deferred = if (origin.isFunctionBinding) comesLater
+                          else inCycle && !comesLater;
                       if (!deferred) {
                         ctx.declareBinding(localValInfo, new ErrorType());
                       }

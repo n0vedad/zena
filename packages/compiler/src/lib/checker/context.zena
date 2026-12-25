@@ -1342,6 +1342,20 @@ export final class CheckerContext {
           if (dbt != null) { return dbt; }
         }
       }
+      // A value without a type annotation from earlier in the same
+      // import cycle: the import was left unbound, since the origin had
+      // not checked its initializer yet, and it has by now.
+      if (resolvedSym.id != info.id && !resolvedSym.isFunctionBinding) {
+        for (let depKey in models.keys()) {
+          if (let (true, depModel) = models.get(depKey)) {
+            let originType = depModel.getBindingType(resolvedSym);
+            if (originType != null) {
+              this.model.setBindingType(info, originType);
+              return originType;
+            }
+          }
+        }
+      }
     }
 
     // An import from a member of the same import cycle that has

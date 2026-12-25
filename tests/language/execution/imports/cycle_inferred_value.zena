@@ -1,0 +1,10 @@
+// @mode: run
+// @invoke: main
+// @result: 42
+
+// A module-level value without a type annotation crosses a cycle to a
+// module that is checked after the one declaring it
+// (docs/design/import-cycles.md): its type comes from its initializer.
+import { total } from './cycle_inferred_value_c.zena';
+
+export let main = (): i32 => total();
