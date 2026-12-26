@@ -68,6 +68,13 @@ export final class Project {
   target: String;
   #host: OverlayHost;
   #packageCache: String | null;
+  /**
+   * The workspace's root as an absolute path, which a dependency's `path`
+   * that leaves the workspace (`../other/package`) is resolved against;
+   * see `loadWorkspace`. Without it such a path stays relative to `.`,
+   * which a host that preopens the workspace as `.` cannot leave.
+   */
+  #projectRoot: String | null;
   /** The workspace's packages, read the first time a compiler needs them. */
   var #packages: Map<String, PackageConfig> | null = null;
   var #compiler: Compiler | null = null;
@@ -79,9 +86,12 @@ export final class Project {
   /**
    * `packageCache` is where fetched packages are, for a workspace whose
    * `zena-lock.json` pins some; see `CompileFileOptions.packageCache`.
+   * `projectRoot` is the workspace's absolute root, as
+   * `CompileFileOptions.projectRoot`.
    */
   new(this.stdlibRoot = 'packages/stdlib/zena', stdlibSources: String | null = null,
-      this.target = 'zena-component', this.#packageCache = null)
+      this.target = 'zena-component', this.#packageCache = null,
+      this.#projectRoot = null)
     : stdlibSources = stdlibSources ?? stdlibRoot,
       #host = new OverlayHost(stdlibRoot);
 
@@ -89,7 +99,7 @@ export final class Project {
   async #freshCompiler(): Future<Compiler> {
     var packages = this.#packages;
     if (packages == null) {
-      let loaded = await loadWorkspace(new OverlayHost(this.stdlibRoot), '.', null, this.#packageCache);
+      let loaded = await loadWorkspace(new OverlayHost(this.stdlibRoot), '.', this.#projectRoot, this.#packageCache);
       this.#packages = loaded;
       packages = loaded;
     }

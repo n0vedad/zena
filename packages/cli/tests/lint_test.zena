@@ -1,4 +1,4 @@
-/** End-to-end tests for `zena lint`: the target files are checked on. */
+/** End-to-end tests for `zena lint`: the target files are checked on, and packages outside the workspace. */
 
 import {suite, test} from 'zena:test';
 import {isFalse, isTrue} from 'zena:assert';
@@ -18,6 +18,24 @@ export let tests = suite('zena lint', () => {
       isFalse(described(onJs).contains('skipped'), described(onJs));
       let onComponent = await zena.run(['lint', 'src']);
       isTrue(described(onComponent).contains('does not check'), described(onComponent));
+    } finally {
+      await scratch.remove();
+    }
+  });
+
+  test('resolves a path dependency outside the workspace', async (ctx) => {
+    let scratch = await Scratch.create('lint-outside');
+    try {
+      await write(scratch.at('lib/zena-package.json'), '{"name": "lib"}\n');
+      await write(scratch.at('lib/src/main.zena'),
+          'export function twice(n: i32): i32 {\n  return n * 2;\n}\n');
+      await write(scratch.at('app/zena-package.json'),
+          '{"name": "app", "dependencies": {"lib": {"path": "../lib"}}}\n');
+      await write(scratch.at('app/src/main.zena'),
+          "import {twice} from 'lib';\n\nexport function run(): i32 {\n  return twice(3);\n}\n");
+      let linted = await zenaIn(scratch, 'app').run(['lint', 'src']);
+      isTrue(linted.succeeded(), described(linted));
+      isFalse(described(linted).contains('skipped'), described(linted));
     } finally {
       await scratch.remove();
     }
