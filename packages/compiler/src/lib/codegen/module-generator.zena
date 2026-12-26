@@ -1,7 +1,7 @@
 import { collectValueExports } from './lookup.zena';
 import {
   ValTypeI32, ValTypeI64, ValTypeF32, ValTypeF64, ValTypeV128, ValTypeRefNull, ValTypeStructRef,
-  ValTypeRef, ValTypeI8, ValTypeI16, ValTypeFuncRef, ValTypeExternRef, ValTypeAnyRef,
+  ValTypeRef, ValTypeI8, ValTypeI16, ValTypeFuncRef, ValTypeExternRef, ValTypeRefExtern, ValTypeAnyRef,
   ValTypeEqRef, ValTypeOptRef, ValTypeVoid, ValTypeFunc, ValTypeNullRef,
   heapTypeToSigned, HeapType, isRefValType,
 } from './wasm.zena';
@@ -1744,8 +1744,9 @@ export final class ModuleGenerator {
         }
         this.emitter.emitStructNew(vtableInit.structType.index);
         emitted = true;
-      } else if (g.initSingletonStruct != null) {
-        let cType = g.initSingletonStruct as ClassType;
+      } else if (g.initSingletonStruct != null || g.initStringHandle != null) {
+        let handle = g.initStringHandle;
+        let cType = (if (handle != null) wasm.stringClass else g.initSingletonStruct) as ClassType;
         let cKey = getClassKey(cType);
         var structTypeOpt: WasmStruct | null = null;
         var vtableGlobalOpt: WasmGlobal | null = null;
@@ -1764,6 +1765,9 @@ export final class ModuleGenerator {
               throw new Error("Singleton vtable not found for class: " + cType.name);
             }
             this.emitter.emitGlobalGet(vtableGlobalOpt.index);
+          } else if (handle != null && (field.type is ValTypeExternRef || field.type is ValTypeRefExtern)) {
+            // `String`'s one own field on the JS targets, `#handle`.
+            this.emitter.emitGlobalGet(handle.index);
           } else {
             this.emitDefaultValue(field.type);
           }

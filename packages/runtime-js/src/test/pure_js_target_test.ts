@@ -120,6 +120,25 @@ suite('Runtime - pure --target js (zero runtime imports)', () => {
     assert.equal(e.upper('😀a😀'), '😀A😀');
   });
 
+  test('a catalog of thousands of string literals compiles in little memory', async () => {
+    const pairs = Array.from(
+      {length: 3000},
+      (_, i) => `('key ${i}', 'value ${i}')`,
+    );
+    const {exports: e} = await instantiatePureJs(`
+      let CATALOG = [${pairs.join(', ')}];
+      export let lookUp = (key: String): String => {
+        for (let (k, v) in CATALOG) {
+          if (k == key) { return v; }
+        }
+        return '';
+      };
+    `);
+
+    assert.equal(e.lookUp('key 2999'), 'value 2999');
+    assert.equal(e.lookUp('none'), '');
+  });
+
   test('pure-Zena number formatting and parsing without zena:host:number', async () => {
     const {exports: e} = await instantiatePureJs(`
       export let fmt = (i: i32, f: f64): String => \`\${i}/\${f}\`;

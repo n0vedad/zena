@@ -3433,7 +3433,7 @@ export final class ReachabilityAnalysis implements ReachabilityContext {
         }
       }
     }
-    let singleton = g.initSingletonStruct;
+    let singleton = if (g.initStringHandle != null) this.wasm.stringClass else g.initSingletonStruct;
     if (singleton != null) {
       if (let (true, info) = this.wasm.classInfos.get(getClassKey(singleton))) {
         let vt = info.vtableGlobal;

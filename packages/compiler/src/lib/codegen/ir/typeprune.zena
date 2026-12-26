@@ -85,7 +85,7 @@ export function pruneTypes(wasm: WasmModule, bodies: GrowableArray<IrBody>): i32
     if (init != null) {
       mark(init.structType);
     }
-    let singleton = g.initSingletonStruct;
+    let singleton = if (g.initStringHandle != null) wasm.stringClass else g.initSingletonStruct;
     if (singleton != null) {
       if (let (true, info) = wasm.classInfos.get(getClassKey(singleton))) {
         mark(info.structType);

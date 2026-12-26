@@ -139,6 +139,17 @@ export function pruneUnreached(wasm: WasmModule,
           }
         }
       }
+      let literalClass = if (g.initStringHandle != null) wasm.stringClass else null;
+      if (literalClass != null) {
+        if (let (true, info) = wasm.classInfos.get(getClassKey(literalClass))) {
+          // Dead field removal may have taken `String`'s `<vtable>`.
+          let {structType, vtableGlobal} = info;
+          if (vtableGlobal != null &&
+              (structType.descriptor != null || structType.fields.some((f) => f.name == '<vtable>'))) {
+            markGlobal(vtableGlobal);
+          }
+        }
+      }
       continue;
     }
     let body = bodies[item];

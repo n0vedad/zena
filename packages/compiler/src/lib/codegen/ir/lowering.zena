@@ -3053,24 +3053,6 @@ export final class FunctionLowerer {
       this.b.emitVoid(IrOp.global_set, bytes,
           this.b.addRef(new IrRefGlobal(g)));
     }
-    if (targetUsesJsStrings(this.wasm.target)) {
-      let sc = this.wasm.stringClass;
-      if (sc != null) {
-        let sKey = getClassKey(sc);
-        let ctorKey = getClassMethodKey(sKey, "<constructor>.#fromHandle");
-        let ctor = if (let (true, c) = this.wasm.classMethodMap.get(ctorKey)) c else null;
-        if (ctor != null) {
-          let funcRef = this.b.addRef(new IrRefFunc(ctor));
-          for (let strVal in this.wasm.importedStringGlobals.keys()) {
-            let g = this.wasm.importedStringGlobals[strVal];
-            let gw = this.wasm.getImportedStringWrapperGlobal(strVal, g.model);
-            let rawExt = this.b.emit(IrOp.global_get, g.type, -1, this.b.addRef(new IrRefGlobal(g)));
-            let strInst = this.b.callFunc(funcRef, oneValue(rawExt), ctor.signature.returns[0]);
-            this.b.emitVoid(IrOp.global_set, strInst, this.b.addRef(new IrRefGlobal(gw)));
-          }
-        }
-      }
-    }
     let prog = this.wasm.program;
     if (prog != null) {
       for (let unit in prog.units) {

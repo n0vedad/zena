@@ -1296,10 +1296,20 @@ final class Propagation {
       if (gl.initVTable != null) {
         this.g.add(v, this.globalAtom(gl));
       }
-      let single = gl.initSingletonStruct;
+      let literal = gl.initStringHandle != null;
+      let single = if (literal) this.wasm.stringClass else gl.initSingletonStruct;
       if (single != null) {
         if (let (true, info) = this.wasm.classInfos.get(getClassKey(single))) {
           this.g.add(v, this.structAtom(info.structType));
+          if (literal) {
+            // Its handle is an imported global's.
+            for (let field in info.structType.fields) {
+              let {name, type} = field;
+              if (name != null && name != '<vtable>' && isRefValType(type)) {
+                this.g.setTop(this.fieldNode(info.structType, name));
+              }
+            }
+          }
         } else {
           this.g.setTop(v);
         }

@@ -315,6 +315,10 @@ export let tests = suite('WatGenerator', () => {
     await assertSnapshot('inline_tuple_multi_value_return', result);
   });
 
+  // The snapshot also pins what a string literal is on the JS targets:
+  // an immutable global built in place, and one read of it per use. A
+  // null check and a merge per use made V8 take gigabytes for a function
+  // of thousands of literals.
   test('compile console with target zena-js generates JS console imports', async (ctx) => {
     let host = new MockHost();
     // The prelude names `zena:core`, so its entry has to exist and

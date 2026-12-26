@@ -1265,6 +1265,12 @@ export final class WasmGlobal {
   var initExpr: Expression | null = null;
   var initVTable: VTableInit | null = null;
   var initSingletonStruct: ClassType | null = null;
+  /**
+   * The imported string constant whose handle this global's `String`
+   * wraps, on the JS targets: a string literal there is one immutable
+   * `(struct.new $String (global.get $imported))`.
+   */
+  var initStringHandle: WasmGlobal | null = null;
   var initArraySize: i32 = -1;
   var namespaceImport: ImportSpecifier | null = null;
   /**
@@ -2067,16 +2073,27 @@ export final class WasmModule {
     return g;
   }
 
+  /**
+   * The global holding the literal `value` as a `String`. Its initializer
+   * is a constant expression, so a use is a single `global.get`: with a
+   * null check and two locals per use, a function of thousands of
+   * literals (a message catalog) had thousands of locals live across
+   * thousands of merges, which V8's baseline compiler takes quadratic
+   * time and memory for.
+   */
   getImportedStringWrapperGlobal(value: String, model: SemanticModel): WasmGlobal {
     if (let (true, gw) = this.importedStringWrappers.get(value)) {
       return gw;
     }
-    this.getImportedStringGlobal(value, model);
+    let handle = this.getImportedStringGlobal(value, model);
     let sKey = getClassKey(this.stringClass as ClassType);
     let info = this.classInfos[sKey];
     let stringStruct = info.structType;
     let name = "_str_wrap_" + i32ToString(this.importedStringWrappers.size);
-    let gw = new WasmGlobal(name, name, new ValTypeRefNull(stringStruct), true, null, null, model);
+    let gw = new WasmGlobal(name, name, new ValTypeRef(stringStruct), false, null, null, model);
+    gw.initStringHandle = handle;
+    // The constructor cannot see that the global is initialized in place.
+    gw.type = gw.zenaValType;
     this.globals.push(gw);
     this.importedStringWrappers[value] = gw;
     return gw;
