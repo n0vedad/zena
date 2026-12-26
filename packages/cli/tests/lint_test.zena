@@ -1,0 +1,25 @@
+/** End-to-end tests for `zena lint`: the target files are checked on. */
+
+import {suite, test} from 'zena:test';
+import {isFalse, isTrue} from 'zena:assert';
+import {Scratch, described, write, zenaIn} from './cli-support.zena';
+
+export let tests = suite('zena lint', () => {
+  test('checks files on the target --target names', async (ctx) => {
+    let scratch = await Scratch.create('lint-target');
+    try {
+      await write(scratch.at('app/zena-package.json'), '{"name": "app"}\n');
+      // `replaceAll` is a string method of the JS targets alone.
+      await write(scratch.at('app/src/main.zena'),
+          "export function run(s: String): String {\n  return s.replaceAll('a', 'b');\n}\n");
+      let zena = zenaIn(scratch, 'app');
+      let onJs = await zena.run(['lint', '--target', 'zena-js', 'src']);
+      isTrue(onJs.succeeded(), described(onJs));
+      isFalse(described(onJs).contains('skipped'), described(onJs));
+      let onComponent = await zena.run(['lint', 'src']);
+      isTrue(described(onComponent).contains('does not check'), described(onComponent));
+    } finally {
+      await scratch.remove();
+    }
+  });
+});

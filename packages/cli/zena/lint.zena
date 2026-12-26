@@ -53,8 +53,12 @@ export async function lintCommand(args: ParsedArgs, options: Options): Future<i3
   }
 
   // The compiler reads the standard library from the host's preopen
-  // (`/stdlib`); the repository's copy is what a command line names.
-  let project = new Project(repoRelative(stdlibDir()), 'packages/stdlib/zena', 'zena-component',
+  // (`/stdlib`); the repository's copy is what a command line names. The
+  // files are checked on the target they are built for (`--target`, as
+  // `zena build` takes it), whose virtual modules and string methods they
+  // may use.
+  let target = args.getOption('target') ?? 'zena-component';
+  let project = new Project(repoRelative(stdlibDir()), 'packages/stdlib/zena', target,
       await packageCacheDir());
   var findings = 0;
   var changed = 0;
