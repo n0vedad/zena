@@ -10,6 +10,28 @@ import {JsonObject, stringify} from 'zena:json';
 import {XrpcClient} from 'atproto/xrpc';
 
 export let tests = suite('atproto/xrpc', () => {
+  test('sends the headers a procedure is given', async (ctx) => {
+    let router = new Router();
+    router.post('/xrpc/dev.example.proxied', async (req, res, next, params) => {
+      let answer = new JsonObject();
+      answer['proxy'] = req.getHeader('atproto-proxy') ?? '';
+      res.type = 'application/json';
+      res.body = stringify(answer);
+    });
+    let app = new App();
+    app.use(router.routes());
+    let server = new Server(app, 0 as u16);
+    server.start();
+    try {
+      let client = new XrpcClient(`http://127.0.0.1:${server.port as i32}`);
+      let answer = await client.procedure('dev.example.proxied', new JsonObject(), null,
+          [('atproto-proxy', 'did:web:api.example#service')]);
+      equal((answer as JsonObject)['proxy'] as String, 'did:web:api.example#service');
+    } finally {
+      server.close();
+    }
+  });
+
   test('names the client in its user-agent when it is given one', async (ctx) => {
     let router = new Router();
     router.get('/xrpc/dev.example.echo', async (req, res, next, params) => {

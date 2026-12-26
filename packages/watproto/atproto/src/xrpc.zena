@@ -161,12 +161,14 @@ export final class XrpcClient {
 
   /**
    * Calls a procedure with a JSON body, or none when `input` is null, and
-   * returns its JSON answer, or null when it has none.
+   * returns its JSON answer, or null when it has none, sending `headers`
+   * too, such as an `atproto-proxy`.
    */
-  async procedure(nsid: String, input: JsonValue, params: Array<(String, String)> | null = null): Future<JsonValue> {
+  async procedure(nsid: String, input: JsonValue, params: Array<(String, String)> | null = null,
+      headers: Array<(String, String)> | null = null): Future<JsonValue> {
     let body: String | null = if (input == null) null else stringify(input);
     let contentType: String | null = if (input == null) null else 'application/json';
-    let response = await this.#send('POST', this.#url(nsid, params), contentType, body, null);
+    let response = await this.#send('POST', this.#url(nsid, params), contentType, body, headers);
     let answer = await checkAnswer(nsid, response);
     let text = await answer.text();
     return if (text.length == 0) null else parseJson(text);
