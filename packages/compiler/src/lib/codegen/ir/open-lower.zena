@@ -10289,6 +10289,20 @@ final class OpenFunctionLowerer {
         this.#matchInlineTuplePattern(pat, unboxed, inlineU, failBlock);
         return;
       }
+      // A boxed tuple that may be null (`(A, B) | null`) matches only when
+      // it is not.
+      let nonNullT = nullableInner(valT);
+      if (nonNullT != null && isConcreteTuple(nonNullT)) {
+        let bt = new BooleanType();
+        let isN = this.#recordValType(this.b.refIsNull(val, this.#openTypeOf(bt)), bt);
+        let okB = this.b.newBlock();
+        this.b.brIf(isN, failBlock, emptyArgs(), okB, emptyArgs());
+        this.b.switchTo(okB);
+        this.reachable = true;
+        let tuple = this.#recordValType(this.b.refAsNonNull(val, this.#openTypeOf(nonNullT)), nonNullT);
+        this.#lowerPatternMatch(pat, tuple, nonNullT, failBlock);
+        return;
+      }
       if (!isConcreteTuple(valT)) {
         this.#bail('tuple pattern on non-tuple');
       }
