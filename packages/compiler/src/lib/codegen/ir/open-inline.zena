@@ -31,7 +31,7 @@ import {
 } from '../wasm-module.zena';
 import { IrBuilder } from './builder.zena';
 import { emitReleaseOwned } from './control-flow.zena';
-import { lowerInlineEq, lowerValueEq } from './equality.zena';
+import { lowerInlineEq, valueFieldEq } from './equality.zena';
 import { IrOp, IrRefField, IrRefType } from './ir.zena';
 import { LoweringContext, ZirUnsupported, noValues, oneValue } from './lowering-context.zena';
 import {
@@ -770,10 +770,17 @@ export function specializeInlineRecordNew(
   let argc = openBody.extra[av];
   let byNameLanes = new HashMap<String, GrowableArray<i32>>();
   let byNameTypes = new HashMap<String, Type>();
+  // The names after the arguments are those of `void` fields.
+  for (var i = argc; i < ref.propNames.length; i += 1) {
+    byNameTypes[ref.propNames[i]] = ref.propTypes[i];
+  }
   for (var i = 0; i < argc; i += 1) {
     let pname = ref.propNames[i];
     let ov = openBody.extra[av + 1 + i];
-    byNameLanes[pname] = lookupOpenLanes(ov, valMap, multiValMap);
+    let lanes = lookupOpenLanes(ov, valMap, multiValMap);
+    if (lanes.length > 0) {
+      byNameLanes[pname] = lanes;
+    }
     byNameTypes[pname] = substituteTypeParamsInFunctionContext(wasm, func, ref.propTypes[i]);
   }
 
@@ -809,7 +816,7 @@ export function specializeInlineRecordNew(
       masks.push(0 as i64);
     }
     for (var oi = 0; oi < optNames.length; oi += 1) {
-      if (byNameLanes.has(optNames[oi])) {
+      if (ref.propNames.contains(optNames[oi])) {
         let w = oi >> 6;
         let bit = oi & 63;
         masks[w] = masks[w] | ((1 as i64) << (bit as i64));
@@ -908,6 +915,9 @@ export function specializeInlineGet(
   if (singleRec != null) {
     let leaves = inlineRecordFieldsLayout(wasm, singleRec);
     if (leaves == null) {
+      if (vt == null && !resIsInline) {
+        return -1;
+      }
       let fields = recordWasmFields(wasm, singleRec, func);
       for (var fi = 0; fi < fields.length; fi += 1) {
         if ((fields[fi].name ?? '') == ref.path) {
@@ -1129,6 +1139,10 @@ function extractSubInlineFromLayout(
         out.push(coerceLane(b, cx, srcLanes[s], fields[fi].type));
       } else if (pos >= 0 && subRec.properties.has(fname)) {
         let ft = unwrapAliases(subRec.properties[fname]);
+        if (ft is VoidType) {
+          out.push(defaultLaneValue(b, fields[fi].type));
+          continue;
+        }
         let nestedVal = readFromLayoutPath(
           wasm, func, b, cx, layout, srcLanes, `${prefix}.${pos}`, allowed, ft,
           fields[fi].type, false, -1, new HashMap<i32, GrowableArray<i32>>(),
@@ -2023,7 +2037,9 @@ export function specializeInlineEq(
       eqVal = lowerInlineEq(cx, leaves, leftLanes, rightLanes);
     } else {
       let recLayout = inlineLayoutOf(wasm, recordFieldsTuple(singleRec));
-      if (recLayout != null && sortedOptionalNames(singleRec).length == 0) {
+      // A `void` field has a lane that the tuple layout has no slot for.
+      if (recLayout != null && sortedOptionalNames(singleRec).length == 0 &&
+          recLayout.slots.length == leftLanes.length) {
         eqVal = lowerInlineEq(cx, recLayout, leftLanes, rightLanes);
       } else {
         // Fallback: compare field-by-field including presence words.
@@ -2033,8 +2049,12 @@ export function specializeInlineEq(
         let resParam = b.blockParam(mergeB, i32vt);
         for (var fi = 0; fi < fields.length; fi += 1) {
           let fname = fields[fi].name ?? '';
+          if (singleRec.properties.has(fname) &&
+              unwrapAliases(singleRec.properties[fname]) is VoidType) {
+            continue;
+          }
           let same = if (singleRec.properties.has(fname)) {
-            lowerValueEq(cx, singleRec.properties[fname], leftLanes[fi], singleRec.properties[fname], rightLanes[fi])
+            valueFieldEq(cx, singleRec.properties[fname], leftLanes[fi], singleRec.properties[fname], rightLanes[fi])
           } else {
             b.binary(IrOp.i64_eq, i32vt, leftLanes[fi], rightLanes[fi])
           };

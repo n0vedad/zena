@@ -5403,6 +5403,10 @@ let log = (): void => { /* ... */ };
 c.set(log());  // runs log(), stores nothing
 ```
 
+A record can have a `void` field in the same way. A literal runs the
+field's expression, reading the field gives nothing, and an optional field
+can be tested for presence (`if (let {done} = record)`).
+
 Nothing but `void` is assignable to a `void` parameter, so an omitted
 argument can never be silently filled by the next one along — a
 misaligned argument fails its own type check.

@@ -9,7 +9,7 @@
 import { CallExpression } from '../../ast.zena';
 import {
   BooleanType, ClassType, F32Type, F64Type, FieldInfo, FunctionType, I32Type, I64Type, NullType,
-  HoleType, RecordType, TupleType, Type, UnionType, baseType, instantiateClassType,
+  HoleType, RecordType, TupleType, Type, UnionType, VoidType, baseType, instantiateClassType,
 } from '../../types.zena';
 import {
   ValType, ValTypeAnyRef, ValTypeEqRef, ValTypeF32, ValTypeF64, ValTypeI32, ValTypeI64, ValTypeNullRef, ValTypeV128, ValTypeRef, ValTypeRefNull, ValTypeStructRef, isNullableAnyRef, isRefValType, refTargetOf, sameHeapType,
@@ -907,7 +907,8 @@ function comparedClassOf(cx: LoweringContext, tl: Type, tr: Type): ClassType | n
  * a class through its `operator ==`, and any other reference through
  * the erased comparison.
  */
-function valueFieldEq(cx: LoweringContext, tl: Type, a: i32, tr: Type, b2: i32) {
+export function valueFieldEq(cx: LoweringContext, tl: Type, a: i32, tr: Type,
+    b2: i32): i32 {
   let i32vt = new ValTypeI32() as ValType;
   if (valueEqOperand(tl) != null && valueEqOperand(tr) != null) {
     return lowerValueEq(cx, tl, a, tr, b2);
@@ -1194,6 +1195,11 @@ function emitFieldComparisons(cx: LoweringContext, l: Type, a: i32, r: Type,
         let presentB = cx.b.newBlock();
         cx.b.brIf(pl, presentB, noValues(), nextB, noValues());
         cx.b.switchTo(presentB);
+        if (f.left is VoidType && f.right is VoidType) {
+          cx.b.br(nextB, noValues());
+          cx.b.switchTo(nextB);
+          continue;
+        }
       }
       va = cx.recordDispatchRead(dl, f.name, a);
       vb = cx.recordDispatchRead(dr, f.name, b2);
@@ -1348,7 +1354,8 @@ export function lowerValueHashFunction(cx: LoweringContext): IrBody {
             presentB, noValues(), absentB, noValues());
         cx.b.switchTo(presentB);
         cx.b.br(mergeB, oneValue(
-            fieldHash(cx, f.left, cx.recordDispatchRead(d, f.name, v))));
+            if (f.left is VoidType) cx.b.constI32(1, i32vt)
+            else fieldHash(cx, f.left, cx.recordDispatchRead(d, f.name, v))));
         cx.b.switchTo(absentB);
         cx.b.br(mergeB, oneValue(cx.b.constI32(0, i32vt)));
         cx.b.switchTo(mergeB);
