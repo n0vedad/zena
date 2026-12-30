@@ -1487,7 +1487,7 @@ function isSupportedArrayElement(t: Type): boolean {
     return isSupportedArrayElement(c.onType as Type);
   }
   return isSupportedScalar(c) || isNumericEnum(c) || isSupportedRefType(c) ||
-      c is TypeParameterType || c is V128Type || isWithDefaultType(c) ||
+      c is TypeParameterType || c is VoidType || c is V128Type || isWithDefaultType(c) ||
       (c is TypeAliasType && c.intrinsicName == 'type.awaited') ||
       nullableInner(c) != null;
 }
@@ -1503,7 +1503,7 @@ function underlyingArrayInfo(t: Type): (Type | null, boolean) {
       let onC = canonicalType(onT);
       if (onC is ArrayType) {
         let elem = arrayElementType(c);
-        if (elem != null && !isVoidOrNeverType(elem)) {
+        if (elem != null && !(canonicalType(elem) is NeverType)) {
           return (elem, onC.elementsMutable);
         }
         return (onC.elementType, onC.elementsMutable);
@@ -1929,6 +1929,11 @@ function isSupportedValueType(t: Type): boolean {
     return true;
   }
   return nullableInner(c) != null;
+}
+
+/** Whether an element of type `t` can be read: `void` ones have no value. */
+function isSupportedElementRead(t: Type) {
+  return isVoidOrNeverType(canonicalType(t)) || isSupportedValueType(t);
 }
 
 /** Looks up a member on `ct` or its superclass chain. */
@@ -4916,7 +4921,7 @@ final class OpenFunctionLowerer {
         this.#bindIterableArrayPattern(pat, val, valT);
         return;
       }
-      if (!isSupportedValueType(elemRaw)) {
+      if (!isSupportedElementRead(elemRaw)) {
         this.#bail('unsupported array pattern element type');
       }
       let elemT = canonicalType(elemRaw);
@@ -4938,6 +4943,10 @@ final class OpenFunctionLowerer {
           );
           this.#bindIrrefutablePattern(rp.pattern, sliceVal, restT);
           break;
+        }
+        if (isVoidOrNeverType(elemT)) {
+          this.#bindIrrefutablePattern(elPat, -1, elemT);
+          continue;
         }
         let gref = this.b.addRef(new OpenRefArrayPatOp(1, i));
         let elemVal = this.#recordValType(
@@ -5748,7 +5757,7 @@ final class OpenFunctionLowerer {
       }
       rawIterElem = rawIterElem ?? this.model.getNodeType(fis.pattern as Node) ?? srcT;
     }
-    if (rawIterElem == null || !isSupportedValueType(rawIterElem)) {
+    if (rawIterElem == null || !isSupportedElementRead(rawIterElem)) {
       this.#bail('for-in on unsupported iterable');
     }
     let elemC = canonicalType(rawIterElem);
@@ -6265,7 +6274,7 @@ final class OpenFunctionLowerer {
       }
       rawIterElem = rawIterElem ?? this.model.getNodeType(qe.variable as Node) ?? srcT;
     }
-    if (rawIterElem == null || !isSupportedValueType(rawIterElem)) {
+    if (rawIterElem == null || !isSupportedElementRead(rawIterElem)) {
       this.#bail('quantifier on unsupported iterable');
     }
     let elemC = canonicalType(rawIterElem);
@@ -7922,6 +7931,11 @@ final class OpenFunctionLowerer {
         } else {
           -1
         };
+        if (elemC is VoidType) {
+          // Every element holds the same zero, so there is nothing to store.
+          this.#lowerExpr(ae.value, null);
+          return -1;
+        }
         var val = -1;
         if (op == null) {
           val = this.#lowerExpr(ae.value, elemC);
@@ -7971,7 +7985,7 @@ final class OpenFunctionLowerer {
       var valC: Type = new VoidType();
       if (op == null) {
         let valRawT = this.#nodeType(ae.value as Node);
-        if (!isSupportedValueType(valRawT)) {
+        if (!isSupportedElementRead(valRawT)) {
           this.#bail('unsupported operator index value type');
         }
         valC = canonicalType(valRawT);
@@ -8014,7 +8028,7 @@ final class OpenFunctionLowerer {
       if (isConcreteInterface(objT)) {
         let it = objT as InterfaceType;
         let iref = this.b.addRef(new OpenRefInterfaceMethod(it, '[]=', null, ov));
-        this.b.callFunc(iref, threeArgs(obj, idxVal, val), null);
+        this.b.callFunc(iref, indexWriteArgs(obj, idxVal, val), null);
         return val;
       }
       if (isClassOrExtension(objT)) {
@@ -8042,7 +8056,7 @@ final class OpenFunctionLowerer {
         }
         let slotName = if (ov != null) classMethodSlotName('[]=', ov) else '[]=';
         let mref = this.b.addRef(new OpenRefMethod(ct, '[]=', slotName, ae as Node, null));
-        this.b.openMethodCall(mref, threeArgs(obj, idxVal, val), null);
+        this.b.openMethodCall(mref, indexWriteArgs(obj, idxVal, val), null);
         return val;
       }
       this.#bail('non-array index assign');
@@ -10088,6 +10102,13 @@ final class OpenFunctionLowerer {
         return;
       }
       let rawT = this.#bindingType(sym);
+      let bindT = canonicalType(rawT);
+      if (isVoidOrNeverType(bindT)) {
+        this.bindingTypes[sym.id] = bindT;
+        this.rawBindingTypes[sym.id] = rawT;
+        this.env[sym.id] = -1;
+        return;
+      }
       if (!isSupportedValueType(rawT)) {
         this.#bail('unsupported match binding type');
       }
@@ -10349,7 +10370,7 @@ final class OpenFunctionLowerer {
         this.#matchIterableArrayPattern(pat, val, valT, failBlock);
         return;
       }
-      if (!isSupportedValueType(elemRaw)) {
+      if (!isSupportedElementRead(elemRaw)) {
         this.#bail('unsupported array pattern element type');
       }
       let elemT = canonicalType(elemRaw);
@@ -10393,6 +10414,11 @@ final class OpenFunctionLowerer {
           this.#lowerPatternMatch(rp.pattern, sliceVal, restT, failBlock);
           if (!this.reachable) { return; }
           break;
+        }
+        if (isVoidOrNeverType(elemT)) {
+          this.#lowerPatternMatch(elPat, -1, elemT, failBlock);
+          if (!this.reachable) { return; }
+          continue;
         }
         let gref = this.b.addRef(new OpenRefArrayPatOp(1, i));
         let elemVal = this.#recordValType(
@@ -10774,6 +10800,12 @@ final class OpenFunctionLowerer {
     for (let e in al.elements) {
       let v = this.#lowerExpr(e, elemC);
       if (!this.reachable) { return -1; }
+      if (v < 0) {
+        // The array stores a zero for a `void` element.
+        let zeroT = new I32Type();
+        elems.push(this.#recordValType(this.b.constI32(0, this.#openTypeOf(zeroT)), zeroT));
+        continue;
+      }
       elems.push(this.#coerceValue(v, elemC));
     }
     let argsIdx = this.b.pushArgList(elems);
@@ -11304,6 +11336,7 @@ final class OpenFunctionLowerer {
       if (!isI32Like(idxT) || idxT is BooleanType) {
         this.#bail('non-i32 array index read');
       }
+      if (elemC is VoidType) { return -1; }
       return this.#recordValType(
         this.b.emit(IrOp.array_get, this.#openTypeOf(elemC), obj, idx),
         elemC,
@@ -11316,10 +11349,11 @@ final class OpenFunctionLowerer {
     } else {
       rawRes
     };
-    if (!isSupportedValueType(effRes)) {
+    if (!isSupportedElementRead(effRes)) {
       this.#bail('unsupported operator [] return type');
     }
     let resT = canonicalType(effRes);
+    let isVoidRead = isVoidOrNeverType(resT);
     let idxRawT = this.#nodeType(ie.index as Node);
     if (!isSupportedValueType(idxRawT)) {
       this.#bail('unsupported operator [] key type');
@@ -11332,6 +11366,10 @@ final class OpenFunctionLowerer {
     if (isConcreteInterface(effObjT)) {
       let it = effObjT as InterfaceType;
       let iref = this.b.addRef(new OpenRefInterfaceMethod(it, '[]', null, ov));
+      if (isVoidRead) {
+        this.b.callFunc(iref, twoArgs(obj, idxVal), null);
+        return -1;
+      }
       return this.#recordValType(
         this.b.callFunc(iref, twoArgs(obj, idxVal), this.#openTypeOf(resT)),
         resT,
@@ -11348,6 +11386,7 @@ final class OpenFunctionLowerer {
         if (decl is MethodDefinition) {
           let intrName = extractIntrinsicName(decl.decorators);
           if (intrName == 'array.get' && elemT != null && idxIsI32) {
+            if (isVoidRead) { return -1; }
             return this.#recordValType(
               this.b.emit(IrOp.array_get, this.#openTypeOf(resT), obj, idxVal),
               resT,
@@ -11365,6 +11404,10 @@ final class OpenFunctionLowerer {
       }
       let slotName = if (ov != null) classMethodSlotName('[]', ov) else '[]';
       let mref = this.b.addRef(new OpenRefMethod(ct, '[]', slotName, ie as Node, null));
+      if (isVoidRead) {
+        this.b.openMethodCall(mref, twoArgs(obj, idxVal), null);
+        return -1;
+      }
       return this.#recordValType(
         this.b.openMethodCall(mref, twoArgs(obj, idxVal), this.#openTypeOf(resT)),
         resT,
@@ -12397,7 +12440,7 @@ final class OpenFunctionLowerer {
    */
   #bindIterableArrayPattern(pat: ArrayPattern, val: i32, valT: Type) {
     let elemRaw = findIterableElementType(valT, false);
-    if (elemRaw == null || !isSupportedValueType(elemRaw)) {
+    if (elemRaw == null || !isSupportedElementRead(elemRaw)) {
       this.#bail('unsupported array pattern element type');
     }
     let elemT = canonicalType(elemRaw);
@@ -12443,7 +12486,7 @@ final class OpenFunctionLowerer {
    */
   #matchIterableArrayPattern(pat: ArrayPattern, val: i32, valT: Type, failBlock: i32) {
     let elemRaw = findIterableElementType(valT, false);
-    if (elemRaw == null || !isSupportedValueType(elemRaw)) {
+    if (elemRaw == null || !isSupportedElementRead(elemRaw)) {
       this.#bail('unsupported array pattern element type');
     }
     let elemT = canonicalType(elemRaw);
@@ -12507,6 +12550,11 @@ final class OpenFunctionLowerer {
     let sref = this.b.addRef(new OpenRefStaticMethod(baseCls, 'fromIterator', 'fromIterator', tArgs));
     return this.#recordValType(this.b.callFunc(sref, oneArg(iter), this.#openTypeOf(restT)), restT);
   }
+}
+
+/** The arguments of an `operator []=` call; a `void` value is none. */
+function indexWriteArgs(obj: i32, idx: i32, val: i32): GrowableArray<i32> {
+  return if (val < 0) twoArgs(obj, idx) else threeArgs(obj, idx, val);
 }
 
 function arrayPatternElemType(valT: Type): Type | null {

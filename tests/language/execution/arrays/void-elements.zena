@@ -1,0 +1,96 @@
+// @mode: run
+// @result: 0
+// An array of `void` has a length and no values. The elements of its
+// literal still run, and so does the value of an assignment to an element.
+
+import {growable} from 'zena:core';
+import {HashMap} from 'zena:collections';
+
+var runs = 0;
+
+function unit(): void {
+  runs += 1;
+}
+
+function twice<T>(value: T): FixedArray<T> {
+  return [value, value];
+}
+
+function countItems(items: Array<void>): i32 {
+  var count = 0;
+  items[0];
+  for (let item in items) {
+    count += 1;
+  }
+  return count;
+}
+
+export let main = (): i32 => {
+  let fixed: FixedArray<void> = [unit(), unit()];
+  if (fixed.length != 2 || runs != 2) {
+    return 1;
+  }
+  fixed[0] = unit();
+  fixed[1];
+  if (runs != 3) {
+    return 2;
+  }
+  let inferred = [unit(), unit(), unit()];
+  if (inferred.length != 3 || runs != 6) {
+    return 3;
+  }
+  var count = 0;
+  for (let item in fixed) {
+    count += 1;
+  }
+  for (let item in inferred) {
+    count += 1;
+  }
+  if (count != 5) {
+    return 4;
+  }
+  let [first, ...rest] = inferred;
+  if (rest.length != 2) {
+    return 5;
+  }
+  let matched = match (inferred) {
+    case [let a, let b]: 2
+    case [let a, let b, let c]: 3
+    case _: 0
+  };
+  if (matched != 3) {
+    return 6;
+  }
+
+  // Generic code at a `void` argument.
+  if (twice(unit()).length != 2 || runs != 7) {
+    return 7;
+  }
+
+  let grown = growable<void>([]);
+  grown.push(unit());
+  grown.push(unit());
+  grown[0] = unit();
+  grown[1];
+  if (grown.length != 2 || runs != 10) {
+    return 8;
+  }
+  if (countItems(grown) != 2) {
+    return 9;
+  }
+  grown.pop();
+  if (grown.length != 1) {
+    return 10;
+  }
+
+  let byName = new HashMap<String, void>();
+  byName['a'] = unit();
+  byName['a'];
+  if (byName.size != 1 || !byName.has('a') || byName.has('b') || runs != 11) {
+    return 11;
+  }
+  if (let (true, value) = byName.get('a')) {
+    count += 1;
+  }
+  return if (count == 6) 0 else 12;
+};
