@@ -90,7 +90,7 @@ import {
 import { OpenZirCache } from './open-cache.zena';
 
 /** Current binary `.zir` cache artifact format version. */
-export let OPEN_ZIR_FORMAT_VERSION: i32 = 8;
+export let OPEN_ZIR_FORMAT_VERSION: i32 = 9;
 
 /**
  * Computes a deterministic 64-bit FNV-1a hex cache key over
@@ -1182,6 +1182,16 @@ final class BinaryWriter {
     }
   }
 
+  closureNew(ref: OpenRefClosureNew, pool: OpenZirTypePool): void {
+    this.optNodeId(ref.closureNode as Node);
+    this.bool(ref.capturesThis);
+    this.i32(ref.captureSyms.length);
+    for (let symbolId in ref.captureSyms) { this.localSymId(symbolId); }
+    this.bool(ref.inDefaultValue);
+    this.optSemType(ref.calleeClass, pool);
+    this.optTypeList(ref.calleeTypeArguments, pool);
+  }
+
   optTypeList(list: Array<Type> | null, pool: OpenZirTypePool): void {
     if (list == null) {
       this.i32(-1);
@@ -1466,6 +1476,27 @@ final class BinaryReader {
 
   optSemType(pool: OpenZirTypePool): Type | null {
     return if (this.bool()) this.semType(pool) else null;
+  }
+
+  closureNew(nodeTable: OpenZirNodeTable | null, pool: OpenZirTypePool): OpenRefClosureNew | null {
+    let node = this.optNode(nodeTable);
+    let capturesThis = this.bool();
+    let count = this.i32();
+    if (count < 0) {
+      this.ok = false;
+      return null;
+    }
+    let symbols = new Array<SymbolId>(count);
+    for (var i = 0; i < count; i += 1) { symbols.push(this.readLocalSymId()); }
+    let inDefaultValue = this.bool();
+    let calleeClass = this.optSemType(pool);
+    let calleeTypeArguments = this.optTypeList(pool);
+    let calleeClassType = if (calleeClass is ClassType) calleeClass else null;
+    if (!(node is FunctionExpression) || (calleeClass != null && calleeClassType == null)) {
+      return null;
+    }
+    return new OpenRefClosureNew(node, capturesThis, symbols, inDefaultValue,
+        calleeClassType, calleeTypeArguments);
   }
 
   optTypeList(pool: OpenZirTypePool): Array<Type> | null {
@@ -2051,12 +2082,9 @@ function encodeOpenRef(
       w.optNodeId(expr as Node);
       return true;
     }
-    case OpenRefClosureNew {closureNode, capturesThis, captureSyms}: {
+    case OpenRefClosureNew as closure: {
       w.u8(REF_CLOSURE_NEW);
-      w.optNodeId(closureNode as Node);
-      w.bool(capturesThis);
-      w.i32(captureSyms.length);
-      for (let sid in captureSyms) { w.localSymId(sid); }
+      w.closureNew(closure, pool);
       return true;
     }
     case OpenRefSendableFunction {node, functionType, environment}: {
@@ -2496,13 +2524,7 @@ function decodeOpenRef(
     return if (expr is DecoratedExpression) new OpenRefUiTemplateGlobal(expr) else null;
   }
   if (tag == REF_CLOSURE_NEW) {
-    let clNode = r.optNode(nodeTable);
-    let capturesThis = r.bool();
-    let n = r.i32();
-    if (n < 0) { r.ok = false; return null; }
-    let syms = new Array<SymbolId>(n);
-    for (var i = 0; i < n; i += 1) { syms.push(r.readLocalSymId()); }
-    return if (clNode is FunctionExpression) new OpenRefClosureNew(clNode, capturesThis, syms) else null;
+    return r.closureNew(nodeTable, pool);
   }
   if (tag == REF_SENDABLE_FUNCTION) {
     let expr = r.optNode(nodeTable);
@@ -3448,6 +3470,8 @@ function writeOpenSummary(
 
   w.i32(s.closures.length);
   for (let cl in s.closures) { w.optNodeId(cl as Node); }
+  w.i32(s.defaultValueClosures.length);
+  for (let closure in s.defaultValueClosures) { w.closureNew(closure, pool); }
   w.i32(s.sendableFunctions.length);
   for (let sf in s.sendableFunctions) {
     w.optNodeId(sf.node as Node);
@@ -3768,6 +3792,13 @@ function readOpenSummary(
     let n = r.optNode(nodeTable);
     if (!(n is FunctionExpression)) { r.ok = false; return null; }
     s.closures.push(n);
+  }
+  let defaultClosureCount = r.i32();
+  if (defaultClosureCount < 0) { r.ok = false; return null; }
+  for (var i = 0; i < defaultClosureCount; i += 1) {
+    let closure = r.closureNew(nodeTable, pool);
+    if (closure == null) { r.ok = false; return null; }
+    s.defaultValueClosures.push(closure);
   }
   let sfCount = r.i32();
   if (sfCount < 0) { r.ok = false; return null; }

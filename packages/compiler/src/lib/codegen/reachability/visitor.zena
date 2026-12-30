@@ -65,7 +65,7 @@ import {
   openClosureKey, openCtorKey, openFieldInitKey, openFnKey, openGlobalInitKey,
   openInterfaceCtorKey, openMethodKey, openModuleAccessorKey, openSummaryKey,
 } from '../ir/open-cache.zena';
-import { OpenBody, verifyOpenIr } from '../ir/open-ir.zena';
+import { OpenBody, OpenRefClosureNew, verifyOpenIr } from '../ir/open-ir.zena';
 import {
   OpenBodySummary, OpenFuncDep, summarizeOpenBody,
 } from '../ir/open-summary.zena';
@@ -3934,6 +3934,32 @@ export final class ReachabilityVisitor implements ReachabilityVisitorInterface {
     return false;
   }
 
+  #recordDefaultValueClosure(made: OpenRefClosureNew, model: SemanticModel,
+      resolveType: (t: Type) => Type): void {
+    var calleeClass: ClassType | null = null;
+    if (made.calleeClass != null) {
+      let resolved = resolveType(made.calleeClass);
+      if (!(resolved is ClassType) || !isConcrete(resolved) || containsErasedType(resolved)) {
+        return;
+      }
+      calleeClass = resolved;
+    }
+    var typeArguments: Array<Type> | null = null;
+    if (made.calleeTypeArguments != null) {
+      let resolved = new Array<Type>();
+      for (let argument in made.calleeTypeArguments) {
+        resolved.push(resolveType(argument));
+      }
+      if (!noOpenTypeParameters(resolved)) {
+        return;
+      }
+      typeArguments = resolved;
+    }
+    let owner = model.index?.ownerOfNode(made.closureNode.id) ?? model;
+    this.pass.recordClosure(made.closureNode, made.capturesThis, made.captureSyms, owner,
+        calleeClass, typeArguments);
+  }
+
   #driveFromSummary(
     summary: OpenBodySummary,
     model: SemanticModel,
@@ -4195,6 +4221,12 @@ export final class ReachabilityVisitor implements ReachabilityVisitorInterface {
           }
         }
       }
+    }
+
+    // 9b. Closures in default values of generic callees. This body makes
+    // them, with the callee's class and type arguments.
+    for (let made in summary.defaultValueClosures) {
+      this.#recordDefaultValueClosure(made, model, resolveType);
     }
 
     // 10. Global reads/writes.

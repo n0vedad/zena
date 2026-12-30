@@ -3,7 +3,7 @@ import { RecordDispatchInfo, WasmModule, WasmFunction, WasmStruct } from '../was
 import { SemanticModel, SymbolDependencies } from '../../semantic-model.zena';
 import { Type, ClassType, InterfaceType, FunctionType } from '../../types.zena';
 import { WellKnown } from '../../well-known.zena';
-import { Node, ClassDeclaration, InterfaceDeclaration, ImportDeclaration, VariableDeclaration, FunctionDeclaration, ModuleAccessorDeclaration, DeclareFunction } from '../../ast.zena';
+import { Node, ClassDeclaration, InterfaceDeclaration, ImportDeclaration, VariableDeclaration, FunctionDeclaration, FunctionExpression, ModuleAccessorDeclaration, DeclareFunction } from '../../ast.zena';
 import { Set, HashMap, HashSet } from 'zena:collections';
 
 import { SymbolId } from '../../scope/symbol.zena';
@@ -378,6 +378,11 @@ export interface ReachabilityContext {
   noteHostImportSignature(ft: FunctionType): void;
   forceReachFunction(func: WasmFunction): void;
   traverseDependencies(deps: SymbolDependencies, model: SemanticModel, classType: ClassType | null, typeArguments: Array<Type> | null, node: Node | null): void;
+  /**
+   * Registers the function of the closure `funcExpr`, written in a member
+   * of `classType` or a function called with `typeArguments`.
+   */
+  recordClosure(funcExpr: FunctionExpression, capturesThis: boolean, captures: Array<SymbolId>, model: SemanticModel, classType: ClassType | null, typeArguments: Array<Type> | null): void;
   markTypeReached(t: WasmType | null): void;
   getClassModel(ct: ClassType): SemanticModel;
   getClassDeclType(classDecl: Node, model: SemanticModel): ClassType | null;

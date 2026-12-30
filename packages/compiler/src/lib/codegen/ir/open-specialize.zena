@@ -41,7 +41,7 @@ import { WellKnown, isWellKnown } from '../../well-known.zena';
 import {
   ClassKey, MixinKey, collectMixinFields, findMixinDeclaration,
   getClassKey, getClassMethodKey, getClassPrivateFieldKey,
-  getClosureSpecializationKey, getFunctionValueWrapperKey,
+  ClosureSpecializationKey, FunctionArgsKey, getClosureSpecializationKey, getFunctionValueWrapperKey,
   getInterfaceConstructorBaseName, getInterfaceKey, getOverloadedFunctionKey,
   getSpecializedConstructorKey, getSpecializedFunctionKey, getSpecializedFunctionKeyName,
   getSpecializedName, getStaticMethodWrapperKeyName,
@@ -906,23 +906,36 @@ function unwrapAliasesOnly(t: Type) {
 }
 
 /**
- * The function of the closure `closure` written in the body of `func`:
- * the one for `func`'s class and type arguments.
+ * The function of the closure `closure` made in the body of `func`: the one
+ * for `func`'s class and type arguments, or, when `made` is the closure in a
+ * default value of a generic callee, for the callee's.
  */
 function closureFunctionOf(wasm: WasmModule, func: WasmFunction,
-    closure: FunctionExpression): WasmFunction {
-  let classKey = if (func.classType != null) {
-    getClassKey(func.classType as ClassType)
+    closure: FunctionExpression, made: OpenRefClosureNew | null = null): WasmFunction {
+  let inDefaultValue = made != null && made.inDefaultValue;
+  let closureClass = if (made == null || !made.inDefaultValue) {
+    func.classType
+  } else if (made.calleeClass != null) {
+    subClass(wasm, func, made.calleeClass)
   } else {
-    '' as ClassKey
+    null
   };
-  let closureKey = getClosureSpecializationKey(
-    closure.id, classKey, func.typeParameters, func.typeArguments,
-  );
+  let classKey = if (closureClass != null) getClassKey(closureClass) else '' as ClassKey;
+  let closureKey = if (made == null || !made.inDefaultValue) {
+    getClosureSpecializationKey(closure.id, classKey, func.typeParameters, func.typeArguments)
+  } else {
+    let {calleeTypeArguments} = made;
+    let argsKey = if (calleeTypeArguments != null) {
+      getSpecializedName('', subTypeArgs(wasm, func, calleeTypeArguments))
+    } else {
+      ''
+    };
+    new ClosureSpecializationKey(closure.id, classKey, argsKey as FunctionArgsKey)
+  };
   if (let (true, specialized) = wasm.specializedClosures.get(closureKey)) {
     return specialized;
   }
-  if (!closureKey.specializesFunction()) {
+  if (!inDefaultValue && !closureKey.specializesFunction()) {
     if (let (true, registered) = wasm.closureFunctions.get(closure)) {
       return registered;
     }
@@ -3296,7 +3309,7 @@ function emitConcreteInst(
       return if (vt != null) coerceToExpectedRef(b, cx, made, vt) else made;
     }
     if (ref is OpenRefClosureNew) {
-      let impl = closureFunctionOf(wasm, func, ref.closureNode);
+      let impl = closureFunctionOf(wasm, func, ref.closureNode, ref);
       let pairKey = getClosureKey(impl.signature.params, impl.signature.returns);
       let closureStruct = if (let (true, st) = wasm.closureStructs.get(pairKey)) st else null;
       if (closureStruct == null || impl.contextStruct == null) {

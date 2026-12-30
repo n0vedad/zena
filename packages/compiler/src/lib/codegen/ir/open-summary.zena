@@ -251,6 +251,8 @@ export final class OpenBodySummary {
   boxAdapts = new Array<BoxAdaptation>();
   funcAdapts = new Array<OpenFuncAdaptDep>();
   closures = new Array<FunctionExpression>();
+  /** The closures in default values of generic callees. */
+  defaultValueClosures = new Array<OpenRefClosureNew>();
   /** The functions the body gives a `sendable` type (`OpenRefSendableFunction`). */
   sendableFunctions = new Array<OpenRefSendableFunction>();
   taggedTemplates = new Array<TaggedTemplateExpression>();
@@ -976,9 +978,12 @@ export function summarizeOpenBody(
         addType(sourceType);
         summary.dropTypes.push(sourceType);
       }
-      case OpenRefClosureNew {closureNode}: {
+      case OpenRefClosureNew as closure: {
         summary.hasClosure = true;
-        summary.closures.push(closureNode);
+        summary.closures.push(closure.closureNode);
+        if (closure.inDefaultValue) {
+          summary.defaultValueClosures.push(closure);
+        }
       }
       case OpenRefSendableFunction as sendable: {
         // The closure itself is made by an `OpenRefClosureNew`.

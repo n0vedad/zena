@@ -5291,6 +5291,245 @@ export final class ReachabilityAnalysis implements ReachabilityContext {
     this.#traverseDependenciesFor(deps, model, classType, typeArguments, node, null);
   }
 
+  /**
+   * Registers the function of the closure `funcExpr`, written in a member
+   * of `classType` or a function called with `typeArguments`.
+   */
+  recordClosure(funcExpr: FunctionExpression, capturesThis: boolean, captures: Array<SymbolId>,
+      model: SemanticModel, classType: ClassType | null, typeArguments: Array<Type> | null): void {
+    this.nodeIdToNode[funcExpr.id as i32] = funcExpr;
+    this.nodeIdToModel[funcExpr.id as i32] = model;
+    let classKey = if (classType != null) getClassKey(classType) else "" as ClassKey;
+    // A closure inside a generic FUNCTION (or generic method, or
+    // generic static) exists once per instantiation of it: the
+    // captures' and signature's types mention the function's type
+    // parameters, and at a primitive argument nothing can share the
+    // erased impl (i32 is not a subtype of anyref). The enclosing
+    // function's argument vector is the key's second axis, next to
+    // the class specialization.
+    let enclosingFnParams = enclosingOwnTypeParameters(model, funcExpr as Node);
+    let closureKey = getClosureSpecializationKey(funcExpr.id, classKey,
+        enclosingFnParams, typeArguments);
+
+    if (this.wasm.specializedClosures.has(closureKey)) {
+      let existingFunc = this.wasm.specializedClosures[closureKey];
+      // The function-axis template (registered by a walk of the
+      // generic function's own body) is never a function to reach —
+      // marking it here would emit the erased impl after all.
+      let existingIsFuncTemplate = enclosingFnParams != null &&
+          typeArguments == null;
+      if (this.currentReachable && !existingIsFuncTemplate) {
+        this.markFunctionReached(existingFunc);
+      }
+      this.queueReferrer(new Referrer(false, noSymbolId, funcExpr.id as i32, model, classType, this.currentReachable, typeArguments));
+      return;
+    }
+
+    let rawFuncTypeNode = model.getNodeType(funcExpr);
+    // In the class's context, and not with the class's own type
+    // arguments alone: the closure can be in a method that `classType`
+    // inherits from a generic class, `Names extends Bag<String>`, and
+    // then its types name `Bag`'s parameter.
+    var funcTypeNode = if (classType != null && rawFuncTypeNode != null) {
+      substituteTypeParamsInClassContext(this.wasm, classType, rawFuncTypeNode)
+    } else {
+      rawFuncTypeNode
+    };
+    if (closureKey.specializesFunction() && funcTypeNode != null) {
+      funcTypeNode = substituteTypeParamsInCodegen(this.wasm,
+          enclosingFnParams as Array<TypeParameterType>,
+          typeArguments as Array<Type>, funcTypeNode);
+    }
+
+    let isOpenClass = classType != null &&
+        (classType.typeParameters?.length ?? 0) > 0 &&
+        (classType.typeArguments == null || !isConcrete(classType));
+    // A static member names none of its class's type parameters, so the
+    // class has one of it, and its closures are functions there.
+    let isInOpenStatic = isOpenClass && isInStaticMember(model, funcExpr);
+    let isGenericTemplate = isOpenClass && !isInOpenStatic;
+
+    let params = growable<ValType>([new ValTypeStructRef()]); // ctx
+    let returns = new Array<ValType>();
+
+    if (funcTypeNode is FunctionType) {
+      // Discover the closure's type before mapping it. A class its
+      // signature names that no earlier walk registered would map to
+      // a bare structref here, while the pair struct lowering looks up
+      // by this signature is made from the registered class: the two
+      // keys then differ, and lowering finds no pair struct. A walk of
+      // a template is not a value and discovers nothing (see "An
+      // Erasure Is Not a Specialization" in CONTEXT.md).
+      let walkingTemplate = isGenericTemplate ||
+          (enclosingFnParams != null && typeArguments == null);
+      if (!walkingTemplate) {
+        this.typeLowerer.discoverType(funcTypeNode, model);
+      }
+      for (let p in funcTypeNode.parameters) {
+        mapParamTypeToWasmParams(this.wasm, p, params);
+      }
+      mapReturnTypeToWasmResults(this.wasm, funcTypeNode.returnType, returns);
+    } else {
+      returns.push(new ValTypeI32());
+    }
+    
+    let sig = this.wasm.getSignature(params, returns);
+    let wasmFunc = new WasmFunction(sig, funcExpr, model);
+    wasmFunc.isClosure = true;
+    wasmFunc.isReferenceTaken = true;
+    wasmFunc.classType = classType;
+    wasmFunc.isStatic = isInOpenStatic;
+    if (closureKey.specializesFunction()) {
+      // The impl's body mentions the enclosing function's type
+      // parameters too; carrying the binding here is what routes
+      // its lowering (and its body's own RTA walk, via
+      // markFunctionReached) through the same substitution the
+      // enclosing specialization uses.
+      wasmFunc.typeParameters = enclosingFnParams;
+      wasmFunc.typeArguments = typeArguments;
+    }
+
+    var suffix = if ((classKey as String).length > 0) "_" + (classKey as String) else "";
+    suffix += closureKey.funcKey as String;
+
+    let fileBase = sanitizeName(getFileNameBase(getNodeFilePath(model, funcExpr)));
+    let locStr = if (funcExpr.loc != null) {
+      let loc = funcExpr.loc as SourceLocation;
+      "_O" + i32ToString(loc.start)
+    } else {
+      nodeIdPart(funcExpr.id as i32)
+    };
+
+    wasmFunc.name = `closure_impl_${fileBase}${suffix}${locStr}`;
+    
+    wasmFunc.capturesThis = capturesThis;
+    // A closure that only reads a celled variable still holds its
+    // cell, or it would read a stale copy (capturedInCell).
+    let celled = new Set<SymbolId>.ordered();
+    for (let symId in captures) {
+      if (capturedInCell(symId, model)) {
+        celled.add(symId);
+      }
+    }
+    wasmFunc.mutableCaptures = celled;
+    let caps = wasmFunc.captures ?? new Array<SymbolId>();
+    wasmFunc.captures = caps;
+    for (let symId in captures) {
+      let symName = if (model.symbolNames.has(symId)) {
+        model.symbolNames[symId]
+      } else {
+        "captured_var"
+      };
+      this.wasm.symbolNames[symId] = symName;
+      caps.push(symId);
+    }
+    
+    var enclosingClassType = classType;
+    if (enclosingClassType == null && capturesThis) {
+      var curr = funcExpr as Node;
+      while (true) {
+        let parent = model.getParent(curr);
+        if (parent == null) { break; }
+        if (parent is ClassDeclaration) {
+          let ct = model.getNodeType(parent);
+          if (ct is ClassType) {
+            enclosingClassType = ct;
+          }
+          break;
+        }
+        curr = parent;
+      }
+    }
+
+    let fields = new Array<WasmField>();
+    if (capturesThis && enclosingClassType != null) {
+      var thisValType: ValType = new ValTypeStructRef();
+      if (let (true, info) = this.wasm.classInfos.get(getClassKey(enclosingClassType))) {
+        thisValType = new ValTypeRefNull(info.structType);
+      } else {
+        thisValType = typeToValType(this.wasm, enclosingClassType);
+      }
+      fields.push(new WasmField("this", thisValType, false));
+    }
+    
+    for (let symId in captures) {
+      let rawSymType = model.getBindingTypeById(symId);
+      var symType = if (classType != null && rawSymType != null) {
+        substituteTypeParamsInClassContext(this.wasm, classType, rawSymType)
+      } else {
+        rawSymType
+      };
+      if (closureKey.specializesFunction() && symType != null) {
+        symType = substituteTypeParamsInCodegen(this.wasm,
+            enclosingFnParams as Array<TypeParameterType>,
+            typeArguments as Array<Type>, symType);
+      }
+      let valType = typeToValType(this.wasm, symType as Type);
+      var fieldType = valType;
+      if (celled.has(symId)) {
+        let cellStruct = getCellStruct(this.wasm, valType);
+        fieldType = new ValTypeRefNull(cellStruct);
+      }
+      fields.push(new WasmField("capture_" + i32ToString(symId as i32), fieldType, false));
+    }
+    
+    // The walk of a generic function's own body — its parameters
+    // still open — is the FUNCTION-axis template, not a function:
+    // registered so the erased shape exists, never emitted. The real
+    // impls are minted above, one per instantiation, when the
+    // specialized bodies are walked with their argument vectors.
+    let isFuncTemplate = enclosingFnParams != null && typeArguments == null;
+    let contextStructName = `ClosureCtx_${fileBase}${suffix}_${locStr}`;
+    let contextStruct = new WasmStruct(contextStructName, fields);
+    wasmFunc.contextStruct = contextStruct;
+    if (!isGenericTemplate && !isFuncTemplate) {
+      this.wasm.types.push(contextStruct);
+      this.markTypeReached(contextStruct);
+
+      this.wasm.addFunction(wasmFunc);
+      this.markFunctionReached(wasmFunc);
+
+      // A closure that gets a `sendable` function type.
+      let sendableSite = model.getSendableFunction(funcExpr);
+      if (sendableSite != null) {
+        // The type it gets, which can differ from the closure's own
+        // in a return type that is held the same way, at this
+        // class's and this function's type arguments.
+        let here = (type: Type) => {
+          let inClass = if (classType != null) {
+            substituteTypeParamsInClassContext(this.wasm, classType, type)
+          } else {
+            type
+          };
+          return if (closureKey.specializesFunction()) {
+            substituteTypeParamsInCodegen(this.wasm,
+                enclosingFnParams as Array<TypeParameterType>,
+                typeArguments as Array<Type>, inClass)
+          } else {
+            inClass
+          };
+        };
+        let sendableType = here(sendableSite.functionType);
+        let captured = sendableSite.environment;
+        if (sendableType is FunctionType) {
+          this.visitor.noteSendableFunction(wasmFunc, sendableType,
+              if (captured != null) here(captured) else null, model);
+        }
+      }
+    }
+    if (!closureKey.specializesFunction()) {
+      // The by-node fallback stays the per-node template; a
+      // function-specialized impl must never be found through it,
+      // or a missed specialization would silently reuse another
+      // instantiation's context layout.
+      this.wasm.closureFunctions[funcExpr] = wasmFunc;
+    }
+
+    this.wasm.specializedClosures[closureKey] = wasmFunc;
+
+    this.queueReferrer(new Referrer(false, noSymbolId, funcExpr.id as i32, model, classType, this.currentReachable, typeArguments));
+  }
+
   #traverseDependenciesFor(deps: SymbolDependencies, model: SemanticModel, classType: ClassType | null, typeArguments: Array<Type> | null, node: Node | null, decoratorApp: ClassType | null): void {
     let decParams: Array<TypeParameterType> | null = if (decoratorApp != null && decoratorApp.typeArguments != null) {
       getClassTypeParameters(decoratorApp)
@@ -5651,239 +5890,8 @@ export final class ReachabilityAnalysis implements ReachabilityContext {
     }
 
     // 3. Record reached closures
-    for (let closureDep in deps.closures) {
-      let funcExpr = closureDep.node as FunctionExpression;
-      this.nodeIdToNode[funcExpr.id as i32] = funcExpr;
-      this.nodeIdToModel[funcExpr.id as i32] = model;
-      let classKey = if (classType != null) getClassKey(classType) else "" as ClassKey;
-      // A closure inside a generic FUNCTION (or generic method, or
-      // generic static) exists once per instantiation of it: the
-      // captures' and signature's types mention the function's type
-      // parameters, and at a primitive argument nothing can share the
-      // erased impl (i32 is not a subtype of anyref). The enclosing
-      // function's argument vector is the key's second axis, next to
-      // the class specialization.
-      let enclosingFnParams = enclosingOwnTypeParameters(model, funcExpr as Node);
-      let closureKey = getClosureSpecializationKey(funcExpr.id, classKey,
-          enclosingFnParams, typeArguments);
-
-      if (this.wasm.specializedClosures.has(closureKey)) {
-        let existingFunc = this.wasm.specializedClosures[closureKey];
-        // The function-axis template (registered by a walk of the
-        // generic function's own body) is never a function to reach —
-        // marking it here would emit the erased impl after all.
-        let existingIsFuncTemplate = enclosingFnParams != null &&
-            typeArguments == null;
-        if (this.currentReachable && !existingIsFuncTemplate) {
-          this.markFunctionReached(existingFunc);
-        }
-        this.queueReferrer(new Referrer(false, noSymbolId, funcExpr.id as i32, model, classType, this.currentReachable, typeArguments));
-        continue;
-      }
-
-      let rawFuncTypeNode = model.getNodeType(funcExpr);
-      // In the class's context, and not with the class's own type
-      // arguments alone: the closure can be in a method that `classType`
-      // inherits from a generic class, `Names extends Bag<String>`, and
-      // then its types name `Bag`'s parameter.
-      var funcTypeNode = if (classType != null && rawFuncTypeNode != null) {
-        substituteTypeParamsInClassContext(this.wasm, classType, rawFuncTypeNode)
-      } else {
-        rawFuncTypeNode
-      };
-      if (closureKey.specializesFunction() && funcTypeNode != null) {
-        funcTypeNode = substituteTypeParamsInCodegen(this.wasm,
-            enclosingFnParams as Array<TypeParameterType>,
-            typeArguments as Array<Type>, funcTypeNode);
-      }
-      
-      let isOpenClass = classType != null &&
-          (classType.typeParameters?.length ?? 0) > 0 &&
-          (classType.typeArguments == null || !isConcrete(classType));
-      // A static member names none of its class's type parameters, so the
-      // class has one of it, and its closures are functions there.
-      let isInOpenStatic = isOpenClass && isInStaticMember(model, funcExpr);
-      let isGenericTemplate = isOpenClass && !isInOpenStatic;
-
-      let params = growable<ValType>([new ValTypeStructRef()]); // ctx
-      let returns = new Array<ValType>();
-
-      if (funcTypeNode is FunctionType) {
-        // Discover the closure's type before mapping it. A class its
-        // signature names that no earlier walk registered would map to
-        // a bare structref here, while the pair struct lowering looks up
-        // by this signature is made from the registered class: the two
-        // keys then differ, and lowering finds no pair struct. A walk of
-        // a template is not a value and discovers nothing (see "An
-        // Erasure Is Not a Specialization" in CONTEXT.md).
-        let walkingTemplate = isGenericTemplate ||
-            (enclosingFnParams != null && typeArguments == null);
-        if (!walkingTemplate) {
-          this.typeLowerer.discoverType(funcTypeNode, model);
-        }
-        for (let p in funcTypeNode.parameters) {
-          mapParamTypeToWasmParams(this.wasm, p, params);
-        }
-        mapReturnTypeToWasmResults(this.wasm, funcTypeNode.returnType, returns);
-      } else {
-        returns.push(new ValTypeI32());
-      }
-      
-      let sig = this.wasm.getSignature(params, returns);
-      let wasmFunc = new WasmFunction(sig, funcExpr, model);
-      wasmFunc.isClosure = true;
-      wasmFunc.isReferenceTaken = true;
-      wasmFunc.classType = classType;
-      wasmFunc.isStatic = isInOpenStatic;
-      if (closureKey.specializesFunction()) {
-        // The impl's body mentions the enclosing function's type
-        // parameters too; carrying the binding here is what routes
-        // its lowering (and its body's own RTA walk, via
-        // markFunctionReached) through the same substitution the
-        // enclosing specialization uses.
-        wasmFunc.typeParameters = enclosingFnParams;
-        wasmFunc.typeArguments = typeArguments;
-      }
-
-      var suffix = if ((classKey as String).length > 0) "_" + (classKey as String) else "";
-      suffix += closureKey.funcKey as String;
-
-      let fileBase = sanitizeName(getFileNameBase(getNodeFilePath(model, funcExpr)));
-      let locStr = if (funcExpr.loc != null) {
-        let loc = funcExpr.loc as SourceLocation;
-        "_O" + i32ToString(loc.start)
-      } else {
-        nodeIdPart(funcExpr.id as i32)
-      };
-
-      wasmFunc.name = `closure_impl_${fileBase}${suffix}${locStr}`;
-      
-      wasmFunc.capturesThis = closureDep.capturesThis;
-      // A closure that only reads a celled variable still holds its
-      // cell, or it would read a stale copy (capturedInCell).
-      let celled = new Set<SymbolId>.ordered();
-      for (let symId in closureDep.captures) {
-        if (capturedInCell(symId, model)) {
-          celled.add(symId);
-        }
-      }
-      wasmFunc.mutableCaptures = celled;
-      let caps = wasmFunc.captures ?? new Array<SymbolId>();
-      wasmFunc.captures = caps;
-      for (let symId in closureDep.captures) {
-        let symName = if (model.symbolNames.has(symId)) {
-          model.symbolNames[symId]
-        } else {
-          "captured_var"
-        };
-        this.wasm.symbolNames[symId] = symName;
-        caps.push(symId);
-      }
-      
-      var enclosingClassType = classType;
-      if (enclosingClassType == null && closureDep.capturesThis) {
-        var curr = funcExpr as Node;
-        while (true) {
-          let parent = model.getParent(curr);
-          if (parent == null) { break; }
-          if (parent is ClassDeclaration) {
-            let ct = model.getNodeType(parent);
-            if (ct is ClassType) {
-              enclosingClassType = ct;
-            }
-            break;
-          }
-          curr = parent;
-        }
-      }
-
-      let fields = new Array<WasmField>();
-      if (closureDep.capturesThis && enclosingClassType != null) {
-        var thisValType: ValType = new ValTypeStructRef();
-        if (let (true, info) = this.wasm.classInfos.get(getClassKey(enclosingClassType))) {
-          thisValType = new ValTypeRefNull(info.structType);
-        } else {
-          thisValType = typeToValType(this.wasm, enclosingClassType);
-        }
-        fields.push(new WasmField("this", thisValType, false));
-      }
-      
-      for (let symId in closureDep.captures) {
-        let rawSymType = model.getBindingTypeById(symId);
-        var symType = if (classType != null && rawSymType != null) {
-          substituteTypeParamsInClassContext(this.wasm, classType, rawSymType)
-        } else {
-          rawSymType
-        };
-        if (closureKey.specializesFunction() && symType != null) {
-          symType = substituteTypeParamsInCodegen(this.wasm,
-              enclosingFnParams as Array<TypeParameterType>,
-              typeArguments as Array<Type>, symType);
-        }
-        let valType = typeToValType(this.wasm, symType as Type);
-        var fieldType = valType;
-        if (celled.has(symId)) {
-          let cellStruct = getCellStruct(this.wasm, valType);
-          fieldType = new ValTypeRefNull(cellStruct);
-        }
-        fields.push(new WasmField("capture_" + i32ToString(symId as i32), fieldType, false));
-      }
-      
-      // The walk of a generic function's own body — its parameters
-      // still open — is the FUNCTION-axis template, not a function:
-      // registered so the erased shape exists, never emitted. The real
-      // impls are minted above, one per instantiation, when the
-      // specialized bodies are walked with their argument vectors.
-      let isFuncTemplate = enclosingFnParams != null && typeArguments == null;
-      let contextStructName = `ClosureCtx_${fileBase}${suffix}_${locStr}`;
-      let contextStruct = new WasmStruct(contextStructName, fields);
-      wasmFunc.contextStruct = contextStruct;
-      if (!isGenericTemplate && !isFuncTemplate) {
-        this.wasm.types.push(contextStruct);
-        this.markTypeReached(contextStruct);
-
-        this.wasm.addFunction(wasmFunc);
-        this.markFunctionReached(wasmFunc);
-
-        // A closure that gets a `sendable` function type.
-        let sendableSite = model.getSendableFunction(funcExpr);
-        if (sendableSite != null) {
-          // The type it gets, which can differ from the closure's own
-          // in a return type that is held the same way, at this
-          // class's and this function's type arguments.
-          let here = (type: Type) => {
-            let inClass = if (classType != null) {
-              substituteTypeParamsInClassContext(this.wasm, classType, type)
-            } else {
-              type
-            };
-            return if (closureKey.specializesFunction()) {
-              substituteTypeParamsInCodegen(this.wasm,
-                  enclosingFnParams as Array<TypeParameterType>,
-                  typeArguments as Array<Type>, inClass)
-            } else {
-              inClass
-            };
-          };
-          let sendableType = here(sendableSite.functionType);
-          let captured = sendableSite.environment;
-          if (sendableType is FunctionType) {
-            this.visitor.noteSendableFunction(wasmFunc, sendableType,
-                if (captured != null) here(captured) else null, model);
-          }
-        }
-      }
-      if (!closureKey.specializesFunction()) {
-        // The by-node fallback stays the per-node template; a
-        // function-specialized impl must never be found through it,
-        // or a missed specialization would silently reuse another
-        // instantiation's context layout.
-        this.wasm.closureFunctions[funcExpr] = wasmFunc;
-      }
-
-      this.wasm.specializedClosures[closureKey] = wasmFunc;
-
-      this.queueReferrer(new Referrer(false, noSymbolId, funcExpr.id as i32, model, classType, this.currentReachable, typeArguments));
+    for (let {node, capturesThis, captures} in deps.closures) {
+      this.recordClosure(node as FunctionExpression, capturesThis, captures, model, classType, typeArguments);
     }
 
     // 4. Record function adaptations
