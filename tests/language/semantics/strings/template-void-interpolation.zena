@@ -1,0 +1,29 @@
+// @mode: check
+
+// An expression of type `void` has no value to interpolate. The checker
+// used to accept it, and the compiler stopped with "Index out of bounds".
+import {TemplateStringsArray} from 'zena:core';
+
+function nothing(): void {}
+
+class Counter {
+  // Without an annotation a method returns `void`.
+  next() {}
+
+  count(): i32 {
+    return 1;
+  }
+}
+
+let counter = new Counter();
+let ofFunction = `${nothing()}`; // @error: A template literal cannot interpolate a value of type 'void'.
+let ofMethod = `next ${counter.next()}`; // @error: A template literal cannot interpolate a value of type 'void'.
+let ofAnnotated = `count ${counter.count()}`;
+
+function generic<T>(strings: TemplateStringsArray, values: FixedArray<T>): i32 {
+  return values.length;
+}
+let ofGenericTag = generic`a ${nothing()} b`; // @error: A template literal cannot interpolate a value of type 'void'.
+
+let tag = (strings: TemplateStringsArray, values: FixedArray<String>): i32 => values.length;
+let ofTag = tag`a ${nothing()} b`; // @error: A template literal cannot interpolate a value of type 'void'.

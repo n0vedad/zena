@@ -1,0 +1,22 @@
+// @mode: run
+// @stdout: [<void>]\n[1] and [<void>]
+// Generic code can interpolate a value whose type is a type parameter. At
+// `void` there is no value, and the text names the type, as it does for
+// other values that have no text of their own.
+
+function nothing(): void {}
+
+function show<T>(value: T): String {
+  return `[${value}]`;
+}
+
+class Pair<A, B>(first: A) {
+  describe(second: B): String {
+    return `${show(this.first)} and [${second}]`;
+  }
+}
+
+export let main = (): void => {
+  console.log(show(nothing()));
+  console.log(new Pair<i32, void>(1).describe(nothing()));
+};

@@ -428,7 +428,10 @@ let parsed = parse<UserPayload>(rawJson);
 
 ### Public library and API boundaries
 
-Although top-level functions and class methods can infer their return types,
-annotating public and exported signatures is recommended. Explicit annotations
-document module contracts and prevent inadvertent breaking API changes when
-implementation details change.
+Although top-level functions can infer their return types, annotating public
+and exported signatures is recommended. Explicit annotations document module
+contracts and prevent inadvertent breaking API changes when implementation
+details change.
+
+A method does not infer its return type from its body. Without an annotation it
+returns `void`, or, when it overrides a method, what that method returns.
