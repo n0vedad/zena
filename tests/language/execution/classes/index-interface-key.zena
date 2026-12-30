@@ -1,0 +1,104 @@
+// @mode: run
+// @stdout: read 7 7 7\noverload 7 3\noptional 7 -1\ninterface 7 9\nwrite 77 76 73\ncompound 17
+
+// An index that is a class instance, or a value of an interface that
+// extends another, where the operator takes an interface.
+
+interface Key {
+  code(): i32;
+}
+
+interface LongKey extends Key {
+  more(): i32;
+}
+
+class Door implements LongKey {
+  more(): i32 {
+    return 9;
+  }
+
+  code(): i32 {
+    return 7;
+  }
+}
+
+interface Table {
+  operator [](key: Key): i32;
+}
+
+class Shelf implements Table {
+  var last: i32 = 0;
+
+  operator [](key: Key): i32 {
+    return key.code() + this.last;
+  }
+
+  operator []=(key: Key, value: Key): void {
+    this.last = key.code() * 10 + value.code();
+  }
+}
+
+class Either {
+  operator [](key: Key): i32 {
+    return key.code();
+  }
+
+  operator [](key: i32): i32 {
+    return key;
+  }
+}
+
+class Typed<K> {
+  operator [](key: K): K {
+    return key;
+  }
+}
+
+class Counter {
+  var count: i32 = 0;
+
+  operator [](key: Key): i32 {
+    return this.count + key.code();
+  }
+
+  operator []=(key: Key, value: i32): void {
+    this.count = value;
+  }
+}
+
+class Three implements Key {
+  code(): i32 {
+    return 3;
+  }
+}
+
+function long(): LongKey {
+  return new Door();
+}
+
+function optional(shelf: Shelf?): i32 {
+  return shelf?[new Door()] ?? -1;
+}
+
+function throughInterface(table: Table): i32 {
+  return table[new Door()];
+}
+
+export function main(): void {
+  let shelf = new Shelf();
+  let key: Key = new Door();
+  console.log(`read ${shelf[new Door()]} ${shelf[key]} ${shelf[long()]}`);
+  let either = new Either();
+  console.log(`overload ${either[new Door()]} ${either[3]}`);
+  console.log(`optional ${optional(shelf)} ${optional(null)}`);
+  console.log(`interface ${throughInterface(shelf)} ${new Typed<LongKey>()[new Door()].more()}`);
+  shelf[new Door()] = long();
+  let first = shelf.last;
+  shelf[long()] = new Door();
+  let second = shelf.last - 1;
+  shelf[new Door()] = new Three();
+  console.log(`write ${first} ${second} ${shelf.last}`);
+  let counter = new Counter();
+  counter[new Door()] += 10;
+  console.log(`compound ${counter.count}`);
+}
