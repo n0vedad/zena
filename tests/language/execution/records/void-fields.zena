@@ -1,0 +1,165 @@
+// @mode: run
+// @result: 0
+// A record field of type `void` has no value to read. The record can still
+// be built, read, taken apart, spread, compared, and used as a record type
+// where the field is optional.
+
+import {HashMap} from 'zena:collections';
+
+var runs = 0;
+
+function unit(): void {
+  runs += 1;
+}
+
+type Named = {name: String, done?: void};
+
+class Holder {
+  var held: {done: void, name: String};
+  new() : held = { done: unit(), name: 'held' } {}
+}
+
+function wrap<T>(value: T): {count: i32, value: T} {
+  return { count: 1, value: value };
+}
+
+function presence(named: Named): i32 {
+  return if (let {done} = named) 1 else 0;
+}
+
+function pair(record: inline {left: i32, none: void, right: i32}): i32 {
+  record.none;
+  let {left, none, right} = record;
+  return left * 10 + right;
+}
+
+function sameInline(a: inline {left: i32, none: void, right: i32}, b: inline {left: i32, none: void, right: i32}): boolean {
+  return a == b;
+}
+
+function sameOptional(a: inline {left: i32, right?: i32}, b: inline {left: i32, right?: i32}): boolean {
+  return a == b;
+}
+
+function useDefault(named: Named): String {
+  let {name, done = unit()} = named;
+  return name;
+}
+
+export let main = (): i32 => {
+  // The expression runs, once.
+  let only = { done: unit() };
+  if (runs != 1) {
+    return 1;
+  }
+  only.done;
+  let {done} = only;
+  if (!(only == { done: unit() })) {
+    return 2;
+  }
+
+  let record = { after: 2, done: unit(), first: 1 };
+  if (record.first + record.after != 3) {
+    return 3;
+  }
+  if (!(record == { after: 2, done: unit(), first: 1 })) {
+    return 4;
+  }
+  if (record == { after: 3, done: unit(), first: 1 }) {
+    return 5;
+  }
+  let byRecord = new HashMap<{after: i32, done: void, first: i32}, i32>();
+  byRecord[record] = 6;
+  if ((byRecord.get({ after: 2, done: unit(), first: 1 }) ?? 0) != 6) {
+    return 6;
+  }
+  let byNamed = new HashMap<Named, i32>();
+  let key: Named = { name: 'a', done: unit() };
+  byNamed[key] = 1;
+  if (byNamed.has({ name: 'a' }) || !byNamed.has({ name: 'a', done: unit() })) {
+    return 22;
+  }
+  let matched = match (record) {
+    case {first: 1, done as nothing, after}: after
+    case _: 0
+  };
+  if (matched != 2) {
+    return 7;
+  }
+
+  // Generic code at a `void` argument.
+  let wrapped = wrap(unit());
+  wrapped.value;
+  let {count, value} = wrapped;
+  if (count + wrapped.count != 2) {
+    return 8;
+  }
+  if (!(wrapped == wrap(unit()))) {
+    return 9;
+  }
+  let spread = { ...wrapped, more: 3 };
+  if (spread.count + spread.more != 4) {
+    return 10;
+  }
+  let {more, ...rest} = spread;
+  if (rest.count != 1) {
+    return 11;
+  }
+  let replaced = { ...record, done: unit(), after: 5 };
+  if (replaced.after + replaced.first != 6) {
+    return 12;
+  }
+
+  if (new Holder().held.name != 'held') {
+    return 13;
+  }
+
+  // Whether an optional `void` field is there can be asked.
+  let absent: Named = { name: 'a' };
+  let present: Named = { name: 'a', done: unit() };
+  if (presence(absent) != 0 || presence(present) != 1) {
+    return 14;
+  }
+  if (absent == present || !(present == { name: 'a', done: unit() } as Named)) {
+    return 15;
+  }
+  let required = { name: 'a', done: unit() };
+  if (presence(required) != 1) {
+    return 16;
+  }
+  let copied: Named = { ...present, name: 'b' };
+  let copiedAbsent: Named = { ...absent, name: 'b' };
+  if (presence(copied) != 1 || presence(copiedAbsent) != 0) {
+    return 17;
+  }
+
+  let before = runs;
+  useDefault(present);
+  if (runs != before) {
+    return 18;
+  }
+  useDefault(absent);
+  if (runs != before + 1) {
+    return 19;
+  }
+
+  if (pair({ left: 1, none: unit(), right: 2 }) != 12) {
+    return 20;
+  }
+  if (!sameInline(
+    { left: 1, none: unit(), right: 2 },
+    { left: 1, none: unit(), right: 2 }
+  )
+    || sameInline(
+      { left: 1, none: unit(), right: 2 },
+      { left: 1, none: unit(), right: 3 }
+    )) {
+    return 21;
+  }
+  // An optional field in an inline record is compared by the same code.
+  if (!sameOptional({ left: 1 }, { left: 1 })
+    || sameOptional({ left: 1, right: 0 }, { left: 1 })) {
+    return 23;
+  }
+  return 0;
+};

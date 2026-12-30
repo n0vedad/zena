@@ -119,6 +119,12 @@ export function valueEqFields(l: Type, r: Type): GrowableArray<ValueEqField> | n
       names[j + 1] = key;
     }
     for (let name in names) {
+      // Two `void` values are equal, so only whether the field is there
+      // can differ.
+      if (l.properties[name] is VoidType && r.properties[name] is VoidType &&
+          !l.isOptional(name) && !r.isOptional(name)) {
+        continue;
+      }
       out.push(new ValueEqField(name, l.properties[name], r.properties[name],
           l.isOptional(name), r.isOptional(name)));
     }

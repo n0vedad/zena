@@ -5272,7 +5272,7 @@ final class OpenFunctionLowerer {
         let fieldVal = this.#lowerRecordPatternPropRead(recVal, rt, pname, fieldT, prop.value, false, null);
         if (!this.reachable) { return; }
         let innerPat = if (prop.value is AssignmentPattern) (prop.value as AssignmentPattern).left else prop.value;
-        this.#bindIrrefutablePattern(innerPat, fieldVal, this.#typeOfVal(fieldVal));
+        this.#bindIrrefutablePattern(innerPat, fieldVal, if (fieldVal < 0) fieldT else this.#typeOfVal(fieldVal));
       }
       if (pat.rest != null) {
         let restNode = pat.rest as Node;
@@ -5332,7 +5332,12 @@ final class OpenFunctionLowerer {
       if (singleRec != null && singleRec.isOptional(pname) && prop.value is AssignmentPattern) {
         let fieldVal = this.#lowerRecordPatternPropRead(val, singleRec, pname, fieldT, prop.value, true, valT);
         if (!this.reachable) { return; }
-        this.#bindIrrefutablePattern((prop.value as AssignmentPattern).left, fieldVal, this.#typeOfVal(fieldVal));
+        this.#bindIrrefutablePattern((prop.value as AssignmentPattern).left, fieldVal, if (fieldVal < 0) fieldT else this.#typeOfVal(fieldVal));
+        continue;
+      }
+      if (isVoidOrNeverType(fieldT)) {
+        let voidPat = if (prop.value is AssignmentPattern) prop.value.left else prop.value;
+        this.#bindIrrefutablePattern(voidPat, -1, fieldT);
         continue;
       }
       let gref = this.b.addRef(new OpenRefInlineGet(valT, pname, fieldT, effNarrowed));
@@ -5345,6 +5350,24 @@ final class OpenFunctionLowerer {
     }
   }
 
+  /** Runs the default of an optional `void` field when the field is absent. */
+  #lowerVoidPatternDefault(recVal: i32, rt: RecordType, pname: String, dflt: Expression): void {
+    let bt = new BooleanType();
+    let pref = this.b.addRef(new OpenRefInlinePresent(rt, pname));
+    let isPres = this.#recordValType(this.b.callFunc(pref, oneArg(recVal), this.#openTypeOf(bt)), bt);
+    let missB = this.b.newBlock();
+    let mergeB = this.b.newBlock();
+    this.b.brIf(isPres, mergeB, emptyArgs(), missB, emptyArgs());
+    this.b.switchTo(missB);
+    this.reachable = true;
+    this.#lowerExpr(dflt, null);
+    if (this.reachable) {
+      this.b.br(mergeB, emptyArgs());
+    }
+    this.b.switchTo(mergeB);
+    this.reachable = true;
+  }
+
   #lowerRecordPatternPropRead(
     recVal: i32,
     rt: RecordType,
@@ -5354,6 +5377,12 @@ final class OpenFunctionLowerer {
     isInlineRec: boolean,
     inlineSrcT: Type | null,
   ): i32 {
+    if (isVoidOrNeverType(canonicalType(fieldT))) {
+      if (propPat is AssignmentPattern && rt.isOptional(pname)) {
+        this.#lowerVoidPatternDefault(recVal, rt, pname, propPat.right);
+      }
+      return -1;
+    }
     if (propPat is AssignmentPattern && rt.isOptional(pname)) {
       let ap = propPat;
       let bt = new BooleanType();
@@ -10339,6 +10368,13 @@ final class OpenFunctionLowerer {
         return;
       }
       let rawT = this.#bindingType(sym);
+      let bindT = canonicalType(rawT);
+      if (isVoidOrNeverType(bindT)) {
+        this.bindingTypes[sym.id] = bindT;
+        this.rawBindingTypes[sym.id] = rawT;
+        this.env[sym.id] = -1;
+        return;
+      }
       if (!isSupportedValueType(rawT)) {
         this.#bail('unsupported match binding type');
       }
@@ -10902,7 +10938,7 @@ final class OpenFunctionLowerer {
         let fieldVal = this.#lowerRecordPatternPropRead(recVal, rt, pname, fieldT, prop.value, false, null);
         if (!this.reachable) { return; }
         let innerPat = if (prop.value is AssignmentPattern) (prop.value as AssignmentPattern).left else prop.value;
-        this.#lowerPatternMatch(innerPat, fieldVal, this.#typeOfVal(fieldVal), failBlock);
+        this.#lowerPatternMatch(innerPat, fieldVal, if (fieldVal < 0) fieldT else this.#typeOfVal(fieldVal), failBlock);
         if (!this.reachable) { return; }
       }
       if (pat.rest != null) {
@@ -11141,7 +11177,7 @@ final class OpenFunctionLowerer {
         if (prop.value is AssignmentPattern) {
           let fieldVal = this.#lowerRecordPatternPropRead(val, singleRec, pname, fieldT, prop.value, true, valT);
           if (!this.reachable) { return; }
-          this.#lowerPatternMatch((prop.value as AssignmentPattern).left, fieldVal, this.#typeOfVal(fieldVal), failBlock);
+          this.#lowerPatternMatch((prop.value as AssignmentPattern).left, fieldVal, if (fieldVal < 0) fieldT else this.#typeOfVal(fieldVal), failBlock);
           if (!this.reachable) { return; }
           continue;
         }
@@ -11152,6 +11188,12 @@ final class OpenFunctionLowerer {
         this.b.brIf(isPres, okB, emptyArgs(), failBlock, emptyArgs());
         this.b.switchTo(okB);
         this.reachable = true;
+      }
+      if (isVoidOrNeverType(fieldT)) {
+        let voidPat = if (prop.value is AssignmentPattern) prop.value.left else prop.value;
+        this.#lowerPatternMatch(voidPat, -1, fieldT, failBlock);
+        if (!this.reachable) { return; }
+        continue;
       }
       let gref = this.b.addRef(new OpenRefInlineGet(valT, pname, fieldT, narrowedT));
       let fieldVal = this.#recordValType(
@@ -11352,6 +11394,7 @@ final class OpenFunctionLowerer {
       let propNames = new Array<String>(rl.properties.length);
       let propVals = new Array<i32>(rl.properties.length);
       let propTypes = new Array<Type>(rl.properties.length);
+      let voidNames = new Array<String>();
       for (let prop in rl.properties) {
         if (!(prop is PropertyAssignment)) {
           this.#bail('inline record literal with spread');
@@ -11360,6 +11403,10 @@ final class OpenFunctionLowerer {
         let pExp = inlineRecordExpectedField(inlineTarget, rl, pname);
         let v = this.#lowerExpr(prop.value, pExp);
         if (!this.reachable) { return -1; }
+        if (v < 0) {
+          voidNames.push(pname);
+          continue;
+        }
         let coerced = if (pExp != null && isSupportedValueType(pExp)) {
           this.#coerceValue(v, pExp)
         } else {
@@ -11369,6 +11416,10 @@ final class OpenFunctionLowerer {
         propVals.push(coerced);
         let litT = literalExprType(prop.value);
         propTypes.push(litT ?? this.#typeOfVal(coerced));
+      }
+      for (let name in voidNames) {
+        propNames.push(name);
+        propTypes.push(new VoidType());
       }
       let iref = this.b.addRef(new OpenRefInlineRecordNew(inlineTarget, propNames, propTypes));
       return this.#recordValType(
@@ -11395,6 +11446,12 @@ final class OpenFunctionLowerer {
           let pt = if (rt.properties.has(pname)) canonicalType(rt.properties[pname]) else null;
           let v = this.#lowerExpr(prop.value, pt);
           if (!this.reachable) { return -1; }
+          if (v < 0) {
+            // Arguments and properties pair up by position.
+            let ht = new HoleType();
+            spreadArgs.push(this.#recordValType(this.b.constI32(0, this.#openTypeOf(ht)), ht));
+            continue;
+          }
           spreadArgs.push(if (pt != null) this.#coerceValue(v, pt) else v);
         } else if (prop is SpreadElement) {
           let v = this.#lowerExpr(prop.argument, null);
@@ -11408,6 +11465,7 @@ final class OpenFunctionLowerer {
       return this.#recordValType(this.b.callFunc(rref, spreadArgs, this.#openTypeOf(rt)), rt);
     }
     let propNames = new Array<String>(rl.properties.length);
+    let voidNames = new Array<String>();
     let propVals = new Array<i32>(rl.properties.length);
     for (let prop in rl.properties) {
       if (!(prop is PropertyAssignment)) {
@@ -11420,8 +11478,15 @@ final class OpenFunctionLowerer {
       let pt = canonicalType(rt.properties[pname]);
       let v = this.#lowerExpr(prop.value, pt);
       if (!this.reachable) { return -1; }
+      if (v < 0) {
+        voidNames.push(pname);
+        continue;
+      }
       propNames.push(pname);
       propVals.push(this.#coerceValue(v, pt));
+    }
+    for (let name in voidNames) {
+      propNames.push(name);
     }
     // Check that all non-optional properties are provided.
     for (let {key as reqName} in rt.properties) {
@@ -11756,10 +11821,12 @@ final class OpenFunctionLowerer {
       } else {
         null
       };
-      if (inlineField == null && !isSupportedValueType(effRes)) {
+      if (inlineField == null && !isVoidOrNeverType(canonicalType(effRes)) &&
+          !isSupportedValueType(effRes)) {
         this.#bail('unsupported inline record field read type');
       }
       let resT = inlineField ?? canonicalType(effRes);
+      if (isVoidOrNeverType(resT)) { return -1; }
       let objNodeT = this.#recordedType(me.object as Node);
       let narrowed = if (objNodeT != null &&
           getTypeUniqueKey(canonicalType(objNodeT)) != getTypeUniqueKey(objT)) {
@@ -11772,6 +11839,7 @@ final class OpenFunctionLowerer {
     }
     if (isBoxedRecordUnion(objT)) {
       let propName = accessKeyOf(this.model, me);
+      if (isVoidOrNeverType(canonicalType(effRes))) { return -1; }
       if (!isSupportedValueType(effRes)) {
         this.#bail('unsupported record union field read type');
       }
@@ -11787,6 +11855,7 @@ final class OpenFunctionLowerer {
       } else {
         effRes
       };
+      if (isVoidOrNeverType(canonicalType(fieldRes))) { return -1; }
       if (!isSupportedValueType(fieldRes)) {
         this.#bail('unsupported record field read type');
       }

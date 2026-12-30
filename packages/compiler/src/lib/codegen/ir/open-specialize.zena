@@ -2640,7 +2640,7 @@ function emitConcreteInst(
         masks.push(0 as i64);
       }
       for (var optIdx = 0; optIdx < optNames.length; optIdx += 1) {
-        if (byName.has(optNames[optIdx])) {
+        if (ref.propNames.contains(optNames[optIdx])) {
           let w = optIdx >> 6;
           let bit = optIdx & 63;
           masks[w] = masks[w] | ((1 as i64) << (bit as i64));
@@ -2729,6 +2729,12 @@ function emitConcreteInst(
               } else if (nn is ClassType) {
                 let ct = eraseTypeParameters(wasm, nn as Type) as ClassType;
                 if (ct.members.has(key) && !key.startsWith('#')) {
+                  // A `void` field of a class has no struct field to read.
+                  if (let (true, member) = ct.members.get(key)) {
+                    if (baseType(member.type) is VoidType) {
+                      definite = true;
+                    }
+                  }
                   let infoOpt = if (let (true, info) = wasm.classInfos.get(getClassKey(ct))) info else null;
                   if (infoOpt != null) {
                     let st = infoOpt.structType;
@@ -2783,7 +2789,8 @@ function emitConcreteInst(
           anyPresent = if (anyPresent < 0) bitVal else b.binary(IrOp.i64_or, i64Vt, anyPresent, bitVal);
         }
         if (v < 0) {
-          if (optBit < 0) {
+          // A `void` value has nothing to store.
+          if (optBit < 0 && !definite) {
             throw new ZirUnsupported('open-specialize: record spread field missing: ' + key);
           }
           v = defaultValueFor(b, f.type);

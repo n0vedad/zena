@@ -4292,7 +4292,10 @@ function optionalSlotValType(vt: ValType): ValType {
 /**
  * The canonical wasm field list for a record type: one slot per
  * property (optional properties' reference slots nullable-ized), plus
- * the `$present` mask when the type has optional fields, sorted.
+ * the `$present` mask when the type has optional fields, sorted. A
+ * `void` field has a slot too, which is always 0 and never read: a
+ * conversion to a type where the field is optional looks for the slot by
+ * name to tell that the field is present.
  */
 export function recordWasmFields(wasm: WasmModule, recIn: RecordType,
     subFunc: WasmFunction | null): GrowableArray<WasmField> {
@@ -4307,6 +4310,9 @@ export function recordWasmFields(wasm: WasmModule, recIn: RecordType,
   let fields = new Array<WasmField>();
   for (let pair in rec.properties) {
     var vt = typeToValTypeWithSub(wasm, boxedFieldType(pair.value), subFunc);
+    if (vt is ValTypeVoid) {
+      vt = new ValTypeI32();
+    }
     if (rec.isOptional(pair.key)) {
       vt = optionalSlotValType(vt);
     }
