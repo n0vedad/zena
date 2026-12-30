@@ -386,6 +386,13 @@ by the function's symbol, the signature key and the type arguments, so
 `slots<T>(holder: Box<T>)` and `slots<T>(holder: Shelf<T>)` called with
 the same type argument are two functions.
 
+In a generic class the key is that of the signature as declared, so
+`put(value: T)` of `Cell<T>` has the slot `put$erased` in every
+`Cell<i32>` and `Cell<String>`, and at every call. An override takes the
+slot of the signature it overrides, whatever its own parameters are
+written as: `put(value: i32)` in a subclass of `Cell<i32>` fills
+`put$erased` too (`FunctionDeclInfo.slotSignature`).
+
 **Why dynamic dispatch never picks a signature.** Every virtual call
 makes two decisions at different times:
 
@@ -675,9 +682,6 @@ Every **Status** block above, in one place, each with its issue:
 7. An overloaded top-level function used as a value is its
    first-declared signature, as a method is (§7) —
    [#2036](https://github.com/elematic/zena/issues/2036).
-8. Overloads in a generic class whose parameters have the class's type
-   parameter are not told apart (§5.3) —
-   [#2034](https://github.com/elematic/zena/issues/2034).
 
 ## 10. Deferred designs
 

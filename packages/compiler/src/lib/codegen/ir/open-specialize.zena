@@ -55,7 +55,7 @@ import {
   findImplementedWellKnownInterface, getCellKey, getCellStruct,
   getClassTypeParameters, getClosureKey, getClosureStruct, getNonNullableType,
   heldClosureStruct, inlineLayoutOf, inlineParamLayoutOf, inlineRecordParamOf,
-  interfaceCallSlotName, sortedOptionalNames, substituteTypeParamsInCodegen,
+  interfaceCallSlotName, sortedOptionalNames, substituteChosenOverload, substituteTypeParamsInCodegen,
   substituteTypeParamsInFunctionContext, typeToValTypeWithSub,
   unwrapExtensionType,
 } from '../type-mapping.zena';
@@ -2391,7 +2391,9 @@ function emitConcreteInst(
       }
       // A use of a generic method has a slot of its own for its type
       // arguments.
-      let slotBase = interfaceCallSlotName(wasm, iface, ref.key, ref.chosenOverload);
+      let slotBase = interfaceCallSlotName(
+          wasm, iface, ref.key,
+          substituteChosenOverload(ref.chosenOverload, (type) => subType(wasm, func, type)));
       let slotName = if (ref.typeArgs != null && ref.typeArgs.length > 0) {
         getSpecializedName(slotBase, subTypeArgs(wasm, func, ref.typeArgs))
       } else {
@@ -6528,7 +6530,8 @@ function specializeBoundedInterfaceCall(
     return -1;
   }
   let slotBase = interfaceCallSlotName(
-      wasm, subInterface(wasm, func, ref.interfaceType), ref.key, ref.chosenOverload);
+      wasm, subInterface(wasm, func, ref.interfaceType), ref.key,
+      substituteChosenOverload(ref.chosenOverload, (type) => subType(wasm, func, type)));
   let slotName = if (ref.typeArgs != null && ref.typeArgs.length > 0) {
     getSpecializedName(slotBase, subTypeArgs(wasm, func, ref.typeArgs))
   } else {

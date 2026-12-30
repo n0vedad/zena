@@ -1992,6 +1992,22 @@ export function interfaceCallOverload(wasm: WasmModule, iface: InterfaceType,
 }
 
 /**
+ * The overload the checker chose for a use of an interface method, as
+ * `interfaceCallOverload` takes it. In a generic function the checker
+ * chose it for a receiver like `Sink<T>`: `substitute` puts the
+ * function's type arguments in the place of `T`, as it does in the
+ * receiver.
+ */
+export function substituteChosenOverload(chosen: FunctionType | null,
+    substitute: (type: Type) => Type): FunctionType | null {
+  if (chosen == null) {
+    return null;
+  }
+  let written = if (chosen.typeArguments != null) chosen.genericSource ?? chosen else chosen;
+  return substitute(written) as FunctionType;
+}
+
+/**
  * The vtable slot a use of interface method `name` goes through, given
  * the overload the checker chose for it (`interfaceCallOverload`). The
  * slot of a use of a generic method has its type arguments after this
