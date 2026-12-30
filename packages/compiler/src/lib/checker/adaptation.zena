@@ -1,6 +1,6 @@
 import { BlockStatement, Expression, ExpressionStatement, Node } from '../ast.zena';
 import {
-  ArrayType as ArrayT, BoolLiteralType, BooleanType, ClassType, ErrorType, FunctionType, HoleType, InlineTupleType as InlineTupleT, InterfaceType, RecordType as RecordT, TupleType as TupleT, Type, TypeParameterType, UnionType as UnionT, baseType, declaringModuleOf, holdsOwner, instantiateClassType, isNullableType, isNumericType, isOwnershipWrapper, ownershipHandleInner, typeContainsTypeParameter, typeToString, unwrapAliases
+  ArrayType as ArrayT, BoolLiteralType, BooleanType, ClassType, ErrorType, FunctionType, HoleType, InlineTupleType as InlineTupleT, InterfaceType, NullType, RecordType as RecordT, TupleType as TupleT, Type, TypeParameterType, UnionType as UnionT, baseType, declaringModuleOf, holdsOwner, instantiateClassType, isNullableType, isNumericType, isOwnershipWrapper, ownershipHandleInner, typeContainsTypeParameter, typeToString, unwrapAliases
 } from '../types.zena';
 import { BoxAdaptation, FunctionAdaptationDependency, TupleWidening } from '../semantic-model.zena';
 import { DiagnosticCode } from '../diagnostics.zena';
@@ -11,7 +11,7 @@ import { recordUnionMembersOf } from './members.zena';
 import {
   isAssignableTo, isWellKnownClassType, sameRecordShape, tupleElementsConvert, typesEqual
 } from './relations.zena';
-import { subtractNullFromType } from './unions.zena';
+import { createUnionType, subtractNullFromType } from './unions.zena';
 import { growable } from 'zena:core';
 
 /**
@@ -341,17 +341,18 @@ export function checkAndRegisterInterfaceAdaptation(ctx: CheckerContext, node: N
     // lowering pack or repack once `U` is specialized at each call site.
     ctx.model.setInterfaceAdaptation(node, effectiveSource, effectiveTarget,
         sourceIsNullable);
-  } else if (sourceType is FunctionType && effectiveTarget is FunctionType) {
-    if (!typesEqual(sourceType, effectiveTarget)) {
+  } else if (effectiveSource is FunctionType && effectiveTarget is FunctionType) {
+    if (!typesEqual(effectiveSource, effectiveTarget)) {
       if (ctx.warnUnnecessaryCasts && ctx.model.getFunctionAdaptationDirect(node) == null) {
         ctx.warning("Function value is re-wrapped to match '" + typeToString(effectiveTarget) +
             "': an allocation here and a second call at each use.",
             DiagnosticCode.Adaptation, node.loc);
       }
-      ctx.model.setFunctionAdaptation(node, sourceType, effectiveTarget);
+      ctx.model.setFunctionAdaptation(node, effectiveSource, effectiveTarget,
+          sourceIsNullable);
       let deps = ctx.currentDependencies();
       if (deps != null) {
-        deps.functionAdaptations.push(new FunctionAdaptationDependency(node, sourceType, effectiveTarget));
+        deps.functionAdaptations.push(new FunctionAdaptationDependency(node, effectiveSource, effectiveTarget));
       }
     }
   }
@@ -396,8 +397,8 @@ export function checkAndRegisterInterfaceAdaptation(ctx: CheckerContext, node: N
   // `:dispose` for any owned element dropped into a `_` hole.
   recordBooleanTupleAdaptation(ctx, node, effectiveSource, declaredTgt);
   recordTupleAdaptation(ctx, node, effectiveSource, effectiveTarget, sourceIsNullable);
-  if (sourceType is FunctionType && effectiveTarget is FunctionType) {
-    rootBooleanTupleReturnDeps(ctx, sourceType.returnType, effectiveTarget.returnType);
+  if (effectiveSource is FunctionType && effectiveTarget is FunctionType) {
+    rootBooleanTupleReturnDeps(ctx, effectiveSource.returnType, effectiveTarget.returnType);
   }
 }
 
@@ -595,10 +596,16 @@ export function adaptArmToContext(
     let fits = arm is ClassType && arm.isExtension && isAssignableTo(ctx, armType, wanted);
     return if (fits) wanted else armType;
   }
-  if (wanted is FunctionType && armType is FunctionType &&
-      !typesEqual(armType, wanted) && isAssignableTo(ctx, armType, wanted)) {
-    checkAndRegisterInterfaceAdaptation(ctx, node, armType, wanted);
-    return wanted;
+  let armFunction = unwrapAliases(subtractNullFromType(armType));
+  if (wanted is FunctionType && armFunction is FunctionType &&
+      !typesEqual(armFunction, wanted) && isAssignableTo(ctx, armType, target)) {
+    let adapted = if (isNullableType(armType)) {
+      createUnionType(growable<Type>([wanted, new NullType()]), ctx, node.loc)
+    } else {
+      wanted
+    };
+    checkAndRegisterInterfaceAdaptation(ctx, node, armType, adapted);
+    return adapted;
   }
   if (!(target is InterfaceType)) { return armType; }
   if (!(baseType(armType) is ClassType)) { return armType; }

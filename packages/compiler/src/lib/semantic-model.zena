@@ -448,8 +448,13 @@ export final class BoxAdaptation {
 export final class FunctionAdaptation {
   source: FunctionType;
   target: FunctionType;
-  
-  new(this.source, this.target);
+  /**
+   * The adapted expression can be null (`(() => C) | null` flowing into
+   * `(() => I) | null`), so the wrapping runs under a null guard.
+   */
+  sourceNullable: boolean;
+
+  new(this.source, this.target, this.sourceNullable);
 }
 
 /**
@@ -1128,8 +1133,9 @@ export final class SemanticModel {
    */
   #functionAdaptations = new NodeMap<FunctionAdaptation>();
 
-  setFunctionAdaptation(node: Node, source: FunctionType, target: FunctionType): void {
-    this.#functionAdaptations[node] = new FunctionAdaptation(source, target);
+  setFunctionAdaptation(node: Node, source: FunctionType, target: FunctionType,
+      sourceNullable: boolean): void {
+    this.#functionAdaptations[node] = new FunctionAdaptation(source, target, sourceNullable);
   }
 
   getFunctionAdaptationDirect(node: Node): FunctionAdaptation | null {

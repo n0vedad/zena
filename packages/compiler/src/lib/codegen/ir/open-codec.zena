@@ -90,7 +90,7 @@ import {
 import { OpenZirCache } from './open-cache.zena';
 
 /** Current binary `.zir` cache artifact format version. */
-export let OPEN_ZIR_FORMAT_VERSION: i32 = 8;
+export let OPEN_ZIR_FORMAT_VERSION: i32 = 9;
 
 /**
  * Computes a deterministic 64-bit FNV-1a hex cache key over
@@ -1286,6 +1286,7 @@ final class BinaryWriter {
   funcAdapt(a: FunctionAdaptation, pool: OpenZirTypePool): void {
     this.semType(a.source, pool);
     this.semType(a.target, pool);
+    this.bool(a.sourceNullable);
   }
 
   boxAdapt(a: BoxAdaptation, pool: OpenZirTypePool): void {
@@ -1540,7 +1541,8 @@ final class BinaryReader {
   funcAdapt(pool: OpenZirTypePool): FunctionAdaptation | null {
     let s = this.semType(pool);
     let t = this.semType(pool);
-    return if (s is FunctionType && t is FunctionType) new FunctionAdaptation(s, t) else null;
+    let n = this.bool();
+    return if (s is FunctionType && t is FunctionType) new FunctionAdaptation(s, t, n) else null;
   }
 
   boxAdapt(pool: OpenZirTypePool): BoxAdaptation | null {
