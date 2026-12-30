@@ -1,0 +1,48 @@
+// @mode: run
+// @result: 0
+// A field that a case class declares in its header implements the field of
+// an interface, as a field in a class body does.
+
+interface Named {
+  name: String;
+}
+
+interface Counter {
+  var count: i32;
+}
+
+class Person(name: String) implements Named
+
+class Tally(name: String, var count: i32) implements Named, Counter {
+  describe(): String {
+    return `${this.name}: ${this.count}`;
+  }
+}
+
+class Tagged<T>(name: String, tag: T) implements Named
+
+function nameOf(named: Named): String {
+  return named.name;
+}
+
+export let main = (): i32 => {
+  if (nameOf(new Person('Ada')) != 'Ada') {
+    return 1;
+  }
+  let tally = new Tally('visits', 1);
+  let counter: Counter = tally;
+  counter.count = counter.count + 2;
+  if (tally.count != 3 || counter.count != 3) {
+    return 2;
+  }
+  if (nameOf(tally) != 'visits') {
+    return 3;
+  }
+  if (tally.describe() != 'visits: 3') {
+    return 4;
+  }
+  if (nameOf(new Tagged('x', 5)) != 'x') {
+    return 5;
+  }
+  return if (nameOf(new Tagged('y', 'z')) == 'y') 0 else 6;
+};
