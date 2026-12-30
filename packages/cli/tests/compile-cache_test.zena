@@ -23,7 +23,7 @@ import {equal, isFalse, isTrue} from 'zena:assert';
 import {Future} from 'zena:async';
 import {sha256Hex} from 'zena:crypto';
 import {exists, isFile, listDir, readFile, readFileBytes, stat, writeFile, writeFileBytes} from 'zena:fs';
-import {run} from 'zena:process';
+import {ProcessResult, run} from 'zena:process';
 import {MAIN, Scratch, ZenaCommand, described, ensureDir, repoRoot, write} from './cli-support.zena';
 
 /** A copy of the standard library the test may edit, and a program. */
@@ -102,7 +102,176 @@ async function listWasmBlobs(dir: String): Future<GrowableArray<String>> {
   return out;
 }
 
+/**
+ * A library, before and after an edit that leaves the types of its exports
+ * alone, a program that prints `value`, which uses the library, and what it
+ * prints after the edit.
+ */
+class InterfaceEdit(
+  name: String,
+  before: String,
+  after: String,
+  program: String,
+  value: String,
+  printed: String,
+)
+
+let INTERFACE_EDITS: Array<InterfaceEdit> = [
+  new InterfaceEdit(
+    'a default argument',
+    'export function answer(value: i32 = 1): i32 { return value; }\n',
+    'export function answer(value: i32 = 2): i32 { return value; }\n',
+    "import {answer} from './lib.zena';\n",
+    'answer()',
+    '2',
+  ),
+  new InterfaceEdit(
+    "an enum's value",
+    'export enum Level { Low = 1, High = 9 }\n',
+    'export enum Level { Low = 2, High = 9 }\n',
+    "import {Level} from './lib.zena';\n",
+    'Level.Low as i32',
+    '2',
+  ),
+  new InterfaceEdit(
+    "a refinement type's condition",
+    'export type Big = i32 where (self > 0);\n',
+    'export type Big = i32 where (self > 5);\n',
+    "import {Big} from './lib.zena';\nfunction isBig(value: i32): boolean { return value is Big; }\n",
+    'isBig(3)',
+    'false',
+  ),
+  new InterfaceEdit(
+    'a clause that an implementation inherits',
+    'export interface Gate { pass(value: i32): i32 requires (value > 0); }\n',
+    'export interface Gate { pass(value: i32): i32 requires (value > 5); }\n',
+    `import {Gate} from './lib.zena';
+class Open implements Gate { pass(value: i32): i32 { return value; } }
+function tried(gate: Gate): i32 {
+  try { return gate.pass(3); } catch (e) { return -1; }
+}
+`,
+    'tried(new Open())',
+    '-1',
+  ),
+  new InterfaceEdit(
+    'the overloads of a method',
+    'export class Reader { read(value: anyref): i32 { return 1; } }\n',
+    'export class Reader { read(value: anyref): i32 { return 1; } read(value: String): i32 { return 2; } }\n',
+    "import {Reader} from './lib.zena';\n",
+    "new Reader().read('')",
+    '2',
+  ),
+  new InterfaceEdit(
+    "a field's type",
+    'export class Size { width: i32 = 1; }\n',
+    'export class Size { width: f64 = 1.5; }\n',
+    "import {Size} from './lib.zena';\n",
+    'new Size().width',
+    '1.5',
+  ),
+];
+
+/** `program` with a `main` that prints `value`. */
+function printing(program: String, value: String): String {
+  return `${program}${MAIN} {\n  console.log(\`\${${value}}\`);\n  return 0;\n}\n`;
+}
+
+/** How many libraries' `.zir` files the compile that printed `result` used. */
+function zirHits(result: ProcessResult): i32 {
+  for (let line in `${result.stdout}\n${result.stderr}`.split('\n')) {
+    let at = line.split(' hits=');
+    if (line.startsWith('[zir-cache] load:') && at.length == 2) {
+      return parseI32(at[1].split(' ')[0]) ?? 0;
+    }
+  }
+  return 0;
+}
+
+/** Builds `prog.zena`; the output says what was read from `.zir` files. */
+async function built(scratch: Scratch): Future<ProcessResult> {
+  let result = await new ZenaCommand(scratch.at('ws'), scratch.host('cache'))
+    .set('ZENA_ZIR_DEBUG', '1')
+    .run(['build', 'prog.zena', '-o', 'prog.wasm']);
+  isTrue(result.succeeded(), described(result));
+  return result;
+}
+
+/** The line `prog.wasm` prints; `zena run` prints what `main` returns after it. */
+async function printedBy(scratch: Scratch): Future<String> {
+  let result = await new ZenaCommand(scratch.at('ws'), scratch.host('cache')).run(['run', 'prog.wasm']);
+  isTrue(result.succeeded(), described(result));
+  return result.stdout.split('\n')[0];
+}
+
 export let tests = suite('zena: the compile cache', () => {
+  for (let edit in INTERFACE_EDITS) {
+    test(`a program is lowered again after a change to ${edit.name}`, async (ctx) => {
+      let scratch = await Scratch.create('zir-interface');
+      try {
+        await write(scratch.at('ws/zena-package.json'), '{"name": "zir-demo", "version": "0.1.0"}\n');
+        await write(scratch.at('ws/lib.zena'), edit.before);
+        await write(scratch.at('ws/prog.zena'), printing(edit.program, edit.value));
+        await built(scratch);
+        await write(scratch.at('ws/lib.zena'), edit.after);
+        isTrue(zirHits(await built(scratch)) > 0, 'nothing was read from the .zir cache');
+        equal(await printedBy(scratch), edit.printed);
+      } finally {
+        await scratch.remove();
+      }
+    });
+  }
+
+  test("a change to a function's body keeps its importers' .zir files", async (ctx) => {
+    let scratch = await Scratch.create('zir-body');
+    try {
+      let library = (body: String) => `export function answer(): i32 { ${body} }
+export function given<T>(value: T, change: (value: T) => T): T { return change(value); }
+`;
+      await write(scratch.at('ws/zena-package.json'), '{"name": "zir-demo", "version": "0.1.0"}\n');
+      await write(scratch.at('ws/lib.zena'), library('return 1;'));
+      await write(scratch.at('ws/prog.zena'),
+          printing(`import {answer, given} from './lib.zena';
+function plus(right: i32): i32 { let left = answer(); return given(left, (value) => value) + right; }
+`, 'plus(10)'));
+      await built(scratch);
+      let all = zirHits(await built(scratch));
+      // The statement moves the numbers of every node and symbol after it,
+      // the program's among them.
+      await write(scratch.at('ws/lib.zena'), library('let one = 1; return one + 1;'));
+      equal(zirHits(await built(scratch)), all - 1);
+      equal(await printedBy(scratch), '12');
+    } finally {
+      await scratch.remove();
+    }
+  });
+
+  test('a cast to a template literal type and the cases of a sealed class are read back', async (ctx) => {
+    let scratch = await Scratch.create('zir-made');
+    try {
+      await write(scratch.at('ws/zena-package.json'), '{"name": "zir-demo", "version": "0.1.0"}\n');
+      await write(scratch.at('ws/prog.zena'), printing(`type Rooted = \`/\${String}\`;
+sealed class Step { case Go(to: String) case Stop }
+function rooted(text: String): String {
+  try { return text as Rooted; } catch (e) { return 'refused'; }
+}
+function place(step: Step): String {
+  return match (step) { case Go as go: rooted(go.to) case Stop: 'stopped' };
+}
+`, "place(new Go('/a')) + place(new Go('b'))"));
+      let cold = await built(scratch);
+      for (let line in `${cold.stdout}\n${cold.stderr}`.split('\n')) {
+        isFalse(line.startsWith('[zir-cache] omitted: ') && line.contains('prog.zena'), line);
+      }
+      let warm = await built(scratch);
+      isTrue(zirHits(warm) > 0, 'nothing was read from the .zir cache');
+      isFalse(`${warm.stdout}\n${warm.stderr}`.contains('decode miss: prog.zena'), described(warm));
+      equal(await printedBy(scratch), '/arefused');
+    } finally {
+      await scratch.remove();
+    }
+  });
+
   test("a component's entry depends on the runtime memory module's sources", async (ctx) => {
     let scratch = await fixture('cache-deps');
     try {

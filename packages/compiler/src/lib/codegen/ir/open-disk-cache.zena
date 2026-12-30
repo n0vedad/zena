@@ -25,7 +25,7 @@ import { nowMs } from '../../time.zena';
 import { openCacheOf } from './open-cache.zena';
 import {
   OPEN_ZIR_FORMAT_VERSION, OpenZirNodeTable, OpenZirSymbolTable,
-  OpenZirTypeResolver, computeOpenZirCacheKey, computeSingleUnitExportHash,
+  OpenZirTypeResolver, computeOpenZirCacheKey, computeUnitInterfaceHash,
   computeTransitiveDepInterfaceHash, decodeOpenZirModuleBundle,
   encodeOpenZirModuleBundle, extractOpenZirModuleSummary, fnv1aHex,
   lastOpenZirDecodeError,
@@ -191,16 +191,12 @@ export async function listOpenZirCacheKeys(cacheDir: String): Future<HashSet<Str
   }
 }
 
-/**
- * Computes a deterministic per-unit export signature hash once per module,
- * free of process-local `SymbolId` suffixes.
- */
-function computeUnitExportHashes(
-  exportSignatures: HashMap<String, HashMap<String, Type>>,
-) {
+/** The interface hash of each library of the program, computed once. */
+function computeUnitInterfaceHashes(checkResults: ProgramCheckResult) {
+  let {exportSignatures, sources, asts} = checkResults;
   let hashes = new HashMap<String, String>();
   for (let {key as p, value as sig} in exportSignatures) {
-    hashes[p] = computeSingleUnitExportHash(sig);
+    hashes[p] = computeUnitInterfaceHash(sig, sources.get(p) ?? '', asts.get(p) ?? null);
   }
   return hashes;
 }
@@ -246,7 +242,7 @@ export async function loadOpenZirDiskCache(
     return state;
   }
 
-  let unitExportHashes = computeUnitExportHashes(checkResults.exportSignatures);
+  let unitInterfaceHashes = computeUnitInterfaceHashes(checkResults);
 
   // Compute deterministic keys for every unit that has source text.
   let candidatePaths = new Array<String>();
@@ -262,7 +258,7 @@ export async function loadOpenZirDiskCache(
     let src = checkResults.sources.get(unitPath) ?? '';
     if (!checkResults.sources.has(unitPath)) { continue; }
     let sHash = fnv1aHex(src);
-    let dHash = computeTransitiveDepInterfaceHash(unitPath, checkResults.imports, unitExportHashes);
+    let dHash = computeTransitiveDepInterfaceHash(unitPath, checkResults.imports, unitInterfaceHashes);
     let cKey = computeOpenZirCacheKey(sHash, dHash, compilerVersion, OPEN_ZIR_FORMAT_VERSION);
     state.sourceHashes[unitPath] = sHash;
     state.depHashes[unitPath] = dHash;
@@ -420,11 +416,27 @@ export async function saveOpenZirDiskCache(
     let dHash = state.depHashes[unitPath];
     let modSum = extractOpenZirModuleSummary(u.ast, u.model);
     let nodeTable = OpenZirNodeTable.fromModule(u.ast, u.model);
+    nodeTable.fallback = resolver.sharedNodes;
     let symTable = OpenZirSymbolTable.fromModule(u.ast, u.model);
+    let omitted = new Array<String>();
     let encoded = encodeOpenZirModuleBundle(
-      cache, modSum, sHash, dHash, state.compilerVersion, true, resolver, nodeTable, symTable,
+      cache, modSum, sHash, dHash, state.compilerVersion, true, resolver, nodeTable, symTable, omitted,
     );
-    if (encoded == null) { continue; }
+    if (getEnv('ZENA_ZIR_DEBUG') != null) {
+      for (let entry in omitted) {
+        console.log(`[zir-cache] omitted: ${unitPath} ${entry}`);
+      }
+    }
+    if (encoded == null) {
+      if (getEnv('ZENA_ZIR_DEBUG') != null) {
+        console.log(`[zir-cache] not saved: ${unitPath}`);
+      }
+      continue;
+    }
+    // What was left out is lowered in every compile. It alone is no reason
+    // to write the file again.
+    let entries = cache.bodies.size + cache.summaries.size - omitted.length;
+    if (entries <= prevBodies + prevSummaries) { continue; }
 
     tmpCounter += 1;
     let stamp = i32ToString((nowMs() as i32) & 0x7FFFFFFF);

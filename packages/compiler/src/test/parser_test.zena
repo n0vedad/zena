@@ -1,3 +1,4 @@
+import { join } from 'zena:core';
 import { suite, test, TestContext } from 'zena:test';
 import { equal, equalText, isTrue, isFalse, throws, greater } from 'zena:assert';
 // `parseAllowingStatements` is for the cases below whose whole source is
@@ -7,7 +8,9 @@ import { parse, parseRecovering, parseAllowingStatements, ParseCompleteness } fr
 import { SourceSpan } from '../lib/diagnostics.zena';
 import {
   VariableDeclaration, FunctionDeclaration, ReturnStatement, YieldStatement, Identifier, IdentifierPattern, NumberLiteral, StringLiteral, BooleanLiteral, BinaryExpression, ExpressionStatement, MemberExpression, BlockStatement, FunctionExpression, ClassDeclaration, TypeAnnotation, NamedTypeAnnotation, CallExpression, ImportDeclaration, SourceLocation,
+  AsPattern, LogicalPattern,
 } from '../lib/ast.zena';
+import { walkEnter } from '../lib/visitor.zena';
 
 // ============================================================================
 // Tests
@@ -673,6 +676,20 @@ export let tests = suite('Parser', () => {
     test('should end each type argument at its own > when >>> closes three', (ctx) => {
       equalText(annotationSpans('let m: Map<String, Map<String, Array<i32>>> = x;', 2),
           '7-43 19-42 31-41');
+    });
+
+    test('should place a pattern with an operator or a name', (ctx) => {
+      let source = 'export let f = (x: i32) => match (x) { case 1 | 2: 0 case 3 & 4: 0 case 5 as n: 0 case _: 0 };';
+      let texts = new Array<String>();
+      walkEnter(parse(source, 'test.zena'), (node) => {
+        let loc = match (node) {
+          case LogicalPattern {loc}: loc
+          case AsPattern {loc}: loc
+          case _: null
+        };
+        if (loc != null) { texts.push(source.sliceBytes(loc.start, loc.end)); }
+      });
+      equalText(join(texts, ', '), '1 | 2, 3 & 4, 5 as n');
     });
   });
 });

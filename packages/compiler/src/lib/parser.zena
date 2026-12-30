@@ -1900,28 +1900,31 @@ export final class Parser {
   }
   
   #parseLogicalOrPattern(): Node {
+    let startToken = this.#peek();
     var left = this.#parseLogicalAndPattern();
     while (this.#match(TokenType.Pipe)) {
       let right = this.#parseLogicalAndPattern();
-      left = new LogicalPattern('||', left, right, null);
+      left = new LogicalPattern('||', left, right, this.#makeLocation(startToken));
     }
     return left;
   }
   
   #parseLogicalAndPattern(): Node {
+    let startToken = this.#peek();
     var left = this.#parseAsPattern();
     while (this.#match(TokenType.Ampersand)) {
       let right = this.#parseAsPattern();
-      left = new LogicalPattern('&&', left, right, null);
+      left = new LogicalPattern('&&', left, right, this.#makeLocation(startToken));
     }
     return left;
   }
   
   #parseAsPattern(): Node {
+    let startToken = this.#peek();
     let pattern = this.#parsePrimaryPattern();
     if (this.#match(TokenType.As)) {
       let name = this.#parseIdentifier();
-      return new AsPattern(pattern, name, null);
+      return new AsPattern(pattern, name, this.#makeLocation(startToken));
     }
     return pattern;
   }

@@ -41,8 +41,8 @@ import {
 import { parse } from './parser.zena';
 import { checkModule, beginModule, finishModule, ModuleCheck, CheckResult, SharedCheckerState } from './checker.zena';
 import {
-  OPEN_ZIR_FORMAT_VERSION, computeOpenZirCacheKey, computeSingleUnitExportHash,
-  computeTransitiveDepInterfaceHash, fnv1aHex,
+  OPEN_ZIR_FORMAT_VERSION, computeOpenZirCacheKey,
+  computeTransitiveDepInterfaceHash, computeUnitInterfaceHash, fnv1aHex,
 } from './codegen/ir/open-codec.zena';
 import { walk } from './visitor.zena';
 import { Diagnostic, DiagnosticCode, DiagnosticSeverity, SourceSpan, spanOf } from './diagnostics.zena';
@@ -2061,7 +2061,7 @@ function checkFiles(
   // Pre-index direct imports per file so we can compute transitive dependency
   // interface hashes synchronously for warm `.zir` local-file body deferral.
   let fileImports = new HashMap<String, GrowableArray<String>>();
-  let unitExportHashes = new HashMap<String, String>();
+  let unitInterfaceHashes = new HashMap<String, String>();
   if (zirCacheKeys != null) {
     for (let f in result.files) {
       let depList = new Array<String>();
@@ -2078,7 +2078,7 @@ function checkFiles(
     if (!localPaths.has(file.path)) { return true; }
     if (zirCacheKeys != null && !inCycleNow && !warnUnnecessaryCasts) {
       let sHash = fnv1aHex(file.source);
-      let dHash = computeTransitiveDepInterfaceHash(file.path, fileImports, unitExportHashes);
+      let dHash = computeTransitiveDepInterfaceHash(file.path, fileImports, unitInterfaceHashes);
       let cKey = computeOpenZirCacheKey(sHash, dHash, zirCompilerVersion, OPEN_ZIR_FORMAT_VERSION);
       if (zirCacheKeys.has(cKey)) {
         return true;
@@ -2223,7 +2223,7 @@ function checkFiles(
       let newSig = computeExportSignature(sr.exports, sr.rootScope, checkResult.model);
       allSignatures[file.path] = newSig;
       if (zirCacheKeys != null) {
-        unitExportHashes[file.path] = computeSingleUnitExportHash(newSig);
+        unitInterfaceHashes[file.path] = computeUnitInterfaceHash(newSig, file.source, file.ast);
       }
 
       // If the signature changed, invalidate dependents that import
@@ -2291,7 +2291,7 @@ function checkFiles(
         if (prior.exportSignatures.has(file.path)) {
           allSignatures[file.path] = prior.exportSignatures[file.path];
           if (zirCacheKeys != null) {
-            unitExportHashes[file.path] = computeSingleUnitExportHash(prior.exportSignatures[file.path]);
+            unitInterfaceHashes[file.path] = computeUnitInterfaceHash(prior.exportSignatures[file.path], file.source, file.ast);
           }
         }
         // Counted, not timed: how many files a warm compiler carried
