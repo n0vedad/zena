@@ -1812,7 +1812,18 @@ function emitConcreteInst(
     let isPacked = elemVt is ValTypeI8 || elemVt is ValTypeI16;
     let argc = openBody.extra[av];
     let elems = new Array<i32>(argc);
+    let {target} = ref;
+    let elemSem = if (target is OpenSemantic) {
+      arrayElementType(subType(wasm, func, target.type))
+    } else {
+      null
+    };
+    let isVoidElement = elemSem != null && baseType(elemSem) is VoidType;
     for (var i = 0; i < argc; i += 1) {
+      if (isVoidElement) {
+        elems.push(b.constI32(0, new ValTypeI32()));
+        continue;
+      }
       let ev = lookupVal(openBody.extra[av + 1 + i], valMap);
       elems.push(if (isPacked) ev else cx.conformToSlot(ev, elemVt, 'array literal element'));
     }

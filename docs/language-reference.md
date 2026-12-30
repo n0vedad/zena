@@ -5444,6 +5444,10 @@ A record can have a `void` field in the same way. A literal runs the
 field's expression, reading the field gives nothing, and an optional field
 can be tested for presence (`if (let {done} = record)`).
 
+An array or map of `void` keeps its length or its keys. A literal such as
+`[log(), log()]` runs its elements and has two of them, and reading an
+element gives nothing.
+
 Nothing but `void` is assignable to a `void` parameter, so an omitted
 argument can never be silently filled by the next one along — a
 misaligned argument fails its own type check.
