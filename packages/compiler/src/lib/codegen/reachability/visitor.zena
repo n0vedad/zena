@@ -25,7 +25,7 @@ import {
 import { SemanticModel, memberKeyOf, accessKeyOf } from '../../semantic-model.zena';
 import { NodeMap } from '../../node-map.zena';
 import {
-  Type, ClassType, InterfaceType, FunctionType, TypeParameterType, RecordType, TupleType, InlineTupleType, HoleType, InlineRecordType, UnionType, TypeAliasType, EnumType, ArrayType, NullType, I32Type, I64Type, U64Type, MethodInfo, FieldInfo, instantiateClassType, instantiateInterfaceType, ThisType, baseType, ErasedType, AnyRefType, StringLiteralType, TemplateLiteralType,
+  Type, ClassType, InterfaceType, FunctionType, TypeParameterType, RecordType, TupleType, InlineTupleType, HoleType, InlineRecordType, UnionType, VoidType, TypeAliasType, EnumType, ArrayType, NullType, I32Type, I64Type, U64Type, MethodInfo, FieldInfo, instantiateClassType, instantiateInterfaceType, ThisType, baseType, ErasedType, AnyRefType, StringLiteralType, TemplateLiteralType,
   isBigIntLiteralRaw, isIntegerType, isScopedType, scopedInner, soleNonNullMember, internFunctionType, forInLowersToIndexLoop,
   isIterableRangeClass, holdsOwner, ownershipHandleInner, typeContainsScoped, erasedType, isNullableType,
   refinementBase, refinementConditions, typeToString } from '../../types.zena';
@@ -3359,6 +3359,8 @@ export final class ReachabilityVisitor implements ReachabilityVisitorInterface {
       // String-backed enums and string-pattern types are already String at run time
       // (i32-backed enums already matched `templateConvertHelperName` above).
       return;
+    } else if (bt is VoidType) {
+      this.noteStringLiteral("<void>");
     } else if (bt is RecordType) {
       this.noteStringLiteral("<record>");
     } else if (bt is TupleType || bt is InlineTupleType) {

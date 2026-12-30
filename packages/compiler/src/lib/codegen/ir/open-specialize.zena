@@ -2920,8 +2920,13 @@ function emitConcreteInst(
       let parts = new Array<i32>(argc * 2 + 1);
       for (var i = 0; i < argc; i += 1) {
         parts.push(lowerStringLiteral(cx, new StringLiteral(ref.quasis[i], loc)));
-        var argVal = lookupVal(openBody.extra[av + 1 + i], valMap);
         var argT = subType(wasm, func, ref.argTypes[i]);
+        if (baseType(argT) is VoidType) {
+          // Generic code at a `void` type argument: there is no value.
+          parts.push(lowerStringLiteral(cx, new StringLiteral('<void>', loc)));
+          continue;
+        }
+        var argVal = lookupVal(openBody.extra[av + 1 + i], valMap);
         while (argT is ClassType && argT.isExtension && argT.onType != null) {
           argT = substituteTypeParamsInCodegen(
             wasm, getClassTypeParameters(argT), argT.typeArguments, argT.onType as Type,

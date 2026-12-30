@@ -3344,6 +3344,11 @@ let b = 10;
 let sum = `${a} + ${b} = ${a + b}`; // "5 + 10 = 15"
 ```
 
+An expression of type `void`, such as a call of a function that returns
+nothing, is an error in a template literal, tagged or not. In generic code
+a value of a type parameter `T` can be interpolated, and shows as `<void>`
+where `T` is `void`.
+
 #### Escape Sequences in Templates
 
 Template literals support the same escape sequences as regular strings, plus:

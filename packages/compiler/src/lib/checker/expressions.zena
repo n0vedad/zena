@@ -89,6 +89,18 @@ import {
 import { checkTupleUnionTest, combineArmTypes, createUnionType, eitherType, inlineTupleMemberForLiteral, subtractNullFromType, tupleMemberForLiteral, widenType } from './unions.zena';
 
 /**
+ * Reports `value`, an interpolation of type `void`. There is no value to
+ * convert to text or to hand to a tag.
+ */
+function reportVoidInTemplate(ctx: CheckerContext, value: Expression) {
+  ctx.error(
+    "A template literal cannot interpolate a value of type 'void'.",
+    DiagnosticCode.TypeMismatch,
+    value.loc
+  );
+}
+
+/**
  * Check an expression and return its inferred type.
  * `expectedType` is a contextual type hint (may be null).
  */
@@ -1977,6 +1989,9 @@ function checkExpressionInner(
     let holeTypes = new Array<Type>(expressions.length);
     for (let subExpr in expressions) {
       let checked = checkOperand(ctx, subExpr, null);
+      if (unwrapAliases(checked) is VoidType) {
+        reportVoidInTemplate(ctx, subExpr);
+      }
       let holeT = if (subExpr is StringLiteral) {
         new StringLiteralType(subExpr.value) as Type
       } else if (subExpr is TemplateLiteral && subExpr.expressions.length == 0) {
@@ -2019,7 +2034,9 @@ function checkExpressionInner(
     // or a trap in the tag.
     for (let expr in quasi.expressions) {
       let exprType = checkExpression(ctx, expr, valueType);
-      if (valueType != null) {
+      if (unwrapAliases(exprType) is VoidType) {
+        reportVoidInTemplate(ctx, expr);
+      } else if (valueType != null) {
         if (isAssignableTo(ctx, exprType, valueType)) {
           checkAndRegisterInterfaceAdaptation(ctx, expr, exprType, valueType);
         } else if (!(exprType is ErrorType)) {
