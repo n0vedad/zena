@@ -1,0 +1,65 @@
+// @mode: run
+// @result: 0
+// A compound assignment to a field of an interface reads and writes the
+// field through the interface, and evaluates the object once.
+
+interface Counter {
+  var count: i32;
+  var label: String;
+}
+
+class Tally implements Counter {
+  var count: i32 = 1;
+  var label: String = 'a';
+}
+
+class Clamped implements Counter {
+  var #count: i32 = 0;
+  var label: String = '';
+  count: i32 {
+    get {
+      return this.#count;
+    }
+    set(value) {
+      this.#count = if (value > 10) 10 else value;
+    }
+  }
+}
+
+var lookups = 0;
+
+function lookUp(counter: Counter): Counter {
+  lookups += 1;
+  return counter;
+}
+
+function addTo<C extends Counter>(counter: C, by: i32): void {
+  counter.count += by;
+}
+
+export let main = (): i32 => {
+  let tally = new Tally();
+  let counter: Counter = tally;
+  counter.count += 4;
+  counter.count *= 3;
+  counter.label += 'b';
+  if (tally.count != 15 || tally.label != 'ab') {
+    return 1;
+  }
+  lookUp(counter).count -= 5;
+  if (tally.count != 10 || lookups != 1) {
+    return 2;
+  }
+  if ((counter.count += 1) != 11) {
+    return 3;
+  }
+  let clamped: Counter = new Clamped();
+  clamped.count += 7;
+  clamped.count += 7;
+  if (clamped.count != 10) {
+    return 4;
+  }
+  addTo(tally, 1);
+  addTo<Counter>(counter, 1);
+  return if (tally.count == 13) 0 else 5;
+};
