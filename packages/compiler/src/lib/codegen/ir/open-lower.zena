@@ -7971,8 +7971,7 @@ final class OpenFunctionLowerer {
       if (!isSupportedValueType(idxRawT)) {
         this.#bail('unsupported operator index key type');
       }
-      let idxC = canonicalType(idxRawT);
-      let idxVal = this.#coerceValue(this.#lowerExpr(lhs.index, idxC), idxC);
+      let idxVal = this.#lowerIndexOperand(lhs.index, canonicalType(idxRawT));
       if (!this.reachable) { return -1; }
       var val = -1;
       var valC: Type = new VoidType();
@@ -7982,9 +7981,8 @@ final class OpenFunctionLowerer {
           this.#bail('unsupported operator index value type');
         }
         valC = canonicalType(valRawT);
-        let rawVal = this.#lowerExpr(ae.value, valC);
+        val = this.#lowerIndexOperand(ae.value, valC);
         if (!this.reachable) { return -1; }
-        val = this.#coerceValue(rawVal, valC);
       } else {
         let elemRawT = this.#nodeType(lhs as Node);
         if (!isSupportedValueType(elemRawT)) {
@@ -11223,6 +11221,17 @@ final class OpenFunctionLowerer {
     return this.#recordValType(this.b.callFunc(tref, argVals, this.#openTypeOf(strT)), strT);
   }
 
+  /**
+   * The index, or the value of a write, as `operator []` or `[]=` takes
+   * it. `type` is the type of the operand by itself. One that the
+   * checker recorded an adaptation for, such as a class instance for an
+   * interface, already has the type of the operator's parameter.
+   */
+  #lowerIndexOperand(operand: Expression, type: Type): i32 {
+    let value = this.#lowerExpr(operand, type);
+    return if (this.#hasExprAdaptations(operand)) value else this.#coerceValue(value, type);
+  }
+
   #lowerIndexRead(ie: IndexExpression): i32 {
     if (hasOptionalChainStep(ie as Expression)) {
       return this.#lowerOptionalChainExpr(ie as Expression);
@@ -11351,8 +11360,7 @@ final class OpenFunctionLowerer {
     if (!isSupportedValueType(idxRawT)) {
       this.#bail('unsupported operator [] key type');
     }
-    let idxC = canonicalType(idxRawT);
-    let idxVal = this.#coerceValue(this.#lowerExpr(ie.index, idxC), idxC);
+    let idxVal = this.#lowerIndexOperand(ie.index, canonicalType(idxRawT));
     if (!this.reachable) { return -1; }
     let ov = this.model.getResolvedOverload(ie as Node);
     let effObjT = this.#unwrapTypeParam(objT);
