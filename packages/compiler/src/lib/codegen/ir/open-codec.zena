@@ -16,14 +16,14 @@
  *   current compilation unit without pointer fixups inside the instruction stream.
  */
 import { HashMap, HashSet } from 'zena:collections';
-import { ByteBuffer, StringBuilder, i32ToString } from 'zena:core';
+import { ByteBuffer, StringBuilder, growable, i32ToString, join } from 'zena:core';
 import { f64_reinterpret_i64, i64_reinterpret_f64 } from 'zena:math';
 import {
-  AsExpression, BooleanLiteral, CallExpression, ClassDeclaration, ContractClause, ContractKind,
+  AccessorDeclaration, AsExpression, BlockStatement, BooleanLiteral, CallExpression, ClassDeclaration, ContractClause, ContractKind,
   ContractMode, DeclareFunction, DecoratedExpression, Expression, FunctionDeclaration,
   FunctionExpression, IdentifierPattern, InterfaceDeclaration, MethodDefinition, MethodSignature,
   MixinDeclaration, Module, ModuleAccessorDeclaration, Node, NodeId, Parameter,
-  QuantifierExpression, RecordLiteral, TaggedTemplateExpression, TypeAliasDeclaration,
+  QuantifierExpression, RecordLiteral, SetterInfo, SourceLocation, TaggedTemplateExpression, TypeAliasDeclaration,
   TypeParameter, VariableDeclaration,
 } from '../../ast.zena';
 import { walkEnter } from '../../visitor.zena';
@@ -90,7 +90,7 @@ import {
 import { OpenZirCache } from './open-cache.zena';
 
 /** Current binary `.zir` cache artifact format version. */
-export let OPEN_ZIR_FORMAT_VERSION: i32 = 8;
+export let OPEN_ZIR_FORMAT_VERSION: i32 = 9;
 
 /**
  * Computes a deterministic 64-bit FNV-1a hex cache key over
@@ -159,6 +159,11 @@ export final class OpenZirTypePool {
   }
 }
 
+/** Whether `loc` is a place in `unitPath`'s source, as far as `loc` says. */
+function isPlacedIn(loc: SourceLocation, unitPath: String | null) {
+  return unitPath == null || loc.path == null || loc.path == unitPath;
+}
+
 /**
  * Maps deterministic `NodeId`s to live AST `Node` objects for a checked
  * module, allowing AST-bearing `OpenRef`s and `OpenSources` to round-trip
@@ -168,14 +173,26 @@ export final class OpenZirNodeTable {
   #byId = new HashMap<i32, Node>();
   #spanById = new HashMap<i32, String>();
   #bySpan = new HashMap<String, Node>();
+  #sharedKeyById = new HashMap<i32, String>();
+  #bySharedKey = new HashMap<String, Node>();
+  #sharedCounts = new HashMap<String, i32>();
+  #unitPath: String | null;
   var fallback: OpenZirNodeTable | null = null;
 
+  /** A table of `unitPath`'s nodes, or of nodes that many libraries share. */
+  new(this.#unitPath = null);
+
+  /**
+   * Adds `node`, with its place when it was parsed from this library. The
+   * checker puts another library's default value into a call's arguments, and
+   * that node's offsets say nothing about this source.
+   */
   register(node: Node): void {
     let id = node.id as i32;
     if (!this.#byId.has(id)) {
       this.#byId[id] = node;
       let loc = node.loc;
-      if (loc != null) {
+      if (loc != null && isPlacedIn(loc, this.#unitPath)) {
         let base = `${loc.start}_${loc.end}`;
         var spanKey = base;
         var dup = 1;
@@ -198,6 +215,45 @@ export final class OpenZirNodeTable {
     return if (fb != null) fb.get(id) else null;
   }
 
+  /**
+   * Registers `node` and what it holds as nodes of `unitPath` that another
+   * library's bodies may hold: a clause that an implementation inherits, or
+   * a default that a call fills in. The key counts these nodes in the order
+   * of the source. The order is part of the library's interface
+   * (`computeUnitInterfaceHash`), while an offset would move with a body.
+   */
+  registerShared(node: Node, unitPath: String): void {
+    // A body's key is split at its colons (`canonicalizeBodyKey`).
+    let path = join(unitPath.split(':'), '|');
+    walkEnter(node, (n) => {
+      this.register(n);
+      let id = n.id as i32;
+      if (!this.#sharedKeyById.has(id)) {
+        let ordinal = this.#sharedCounts.get(unitPath) ?? 0;
+        this.#sharedCounts[unitPath] = ordinal + 1;
+        let key = `${path}#${ordinal}`;
+        this.#sharedKeyById[id] = key;
+        this.#bySharedKey[key] = n;
+      }
+    });
+  }
+
+  /** The key of a node of another library, or null when none is known. */
+  sharedKeyOfId(id: i32): String | null {
+    if (let (true, key) = this.#sharedKeyById.get(id)) { return key; }
+    return this.fallback?.sharedKeyOfId(id);
+  }
+
+  /** Whether the node has a place or a key that another compile can find. */
+  holds(id: i32): boolean {
+    return this.spanOfId(id) != null || this.sharedKeyOfId(id) != null;
+  }
+
+  getByShared(key: String): Node | null {
+    if (let (true, node) = this.#bySharedKey.get(key)) { return node; }
+    return this.fallback?.getByShared(key);
+  }
+
   spanOfId(id: i32): String | null {
     if (id < 0) { return null; }
     return this.#spanById.get(id) ?? null;
@@ -209,7 +265,7 @@ export final class OpenZirNodeTable {
 
   /** Builds a table covering every AST node in `ast` (plus any synthesized UI/node-literal trees). */
   static fromModule(ast: Module, model: SemanticModel | null = null): OpenZirNodeTable {
-    let table = new OpenZirNodeTable();
+    let table = new OpenZirNodeTable(ast.path);
     walkEnter(ast as Node, (n) => {
       table.register(n);
       if (model != null) {
@@ -240,6 +296,9 @@ export final class OpenZirSymbolTable {
   #byId = new HashMap<i32, Symbol>();
   #spanById = new HashMap<i32, String>();
   #idBySpan = new HashMap<String, i32>();
+  #unitPath: String | null;
+
+  new(this.#unitPath = null);
 
   register(sym: Symbol): void {
     this.#byId[sym.id as i32] = sym;
@@ -250,7 +309,7 @@ export final class OpenZirSymbolTable {
     this.#byId[id] = sym;
     if (!this.#spanById.has(id)) {
       let loc = node.loc;
-      if (loc != null) {
+      if (loc != null && isPlacedIn(loc, this.#unitPath)) {
         let base = `${loc.start}_${loc.end}_${sym.name}`;
         var spanKey = base;
         var dup = 1;
@@ -280,7 +339,7 @@ export final class OpenZirSymbolTable {
 
   /** Builds a table covering all resolved and declared symbols in `ast` / `model`. */
   static fromModule(ast: Module, model: SemanticModel): OpenZirSymbolTable {
-    let table = new OpenZirSymbolTable();
+    let table = new OpenZirSymbolTable(ast.path);
     walkEnter(ast as Node, (n) => {
       let d = model.resolveDeclaration(n);
       if (d != null) { table.registerDecl(n, d); }
@@ -308,6 +367,7 @@ export final class OpenZirTypeResolver {
   #classKeyByNominal = new HashMap<String, String>();
   #tpKeyByType = new HashMap<Type, String>();
   #tpByKey = new HashMap<String, TypeParameterType>();
+  #typeParameterCounts = new HashMap<String, i32>();
   #globalSymByKey = new HashMap<String, SymbolId>();
   #globalKeyBySym = new HashMap<SymbolId, String>();
   #globalSymObjByKey = new HashMap<String, Symbol>();
@@ -492,15 +552,15 @@ export final class OpenZirTypeResolver {
 
   /**
    * Gives each type parameter that `parameters` declares its key: the
-   * library and the place of its declaration there, which is how the
-   * checker identifies it (`CheckerContext.getOrCreateTypeParameter`).
+   * library and the parameter's number among those its declarations have,
+   * in the order of the source.
    *
-   * The key of a parameter must not depend on any other declaration. A
-   * function with no return type has no type before its body is
-   * checked, and in a dependency that is when reachability asks for
-   * the body. A resolver made to write a bundle sees that function and
-   * a resolver made to read one does not, so a number counted over the
-   * library's declarations would name another parameter to each.
+   * Every declared parameter counts, whether or not it has a type yet. A
+   * function with no return type has none before its body is checked, and
+   * in a dependency that is when reachability asks for the body, so a
+   * resolver made to write a bundle and one made to read it see different
+   * types. The offset of the declaration would not do as a key: an edit to
+   * a body before it moves it, and leaves the importers' bundles in use.
    */
   #nameTypeParameters(
     parameters: GrowableArray<TypeParameter> | null,
@@ -509,12 +569,13 @@ export final class OpenZirTypeResolver {
   ): void {
     if (parameters == null) { return; }
     for (let parameter in parameters) {
-      let location = parameter.loc;
+      let ordinal = this.#typeParameterCounts.get(unitPath) ?? 0;
+      this.#typeParameterCounts[unitPath] = ordinal + 1;
       let declaration = model.resolveDeclaration(parameter as Node);
-      if (location == null || declaration == null) { continue; }
+      if (declaration == null) { continue; }
       let type = model.getBindingType(declaration);
       if (type is TypeParameterType && !this.#tpKeyByType.has(type)) {
-        let key = `${unitPath}#tp@${location.start}`;
+        let key = `${unitPath}#tp:${ordinal}`;
         this.#tpKeyByType[type] = key;
         this.#tpByKey[key] = type;
       }
@@ -722,6 +783,14 @@ export final class OpenZirTypeResolver {
     }
   }
 
+  #shareDefaults(params: GrowableArray<Parameter>, unitPath: String): void {
+    for (let {defaultValue} in params) {
+      if (defaultValue != null) {
+        this.sharedNodes.registerShared(defaultValue as Node, unitPath);
+      }
+    }
+  }
+
   /**
    * Indexes all declaration/signature types visible in `(ast, model)` in
    * deterministic AST declaration order without walking function/method bodies,
@@ -746,14 +815,15 @@ export final class OpenZirTypeResolver {
       if (stmt is TypeAliasDeclaration) {
         this.#nameTypeParameters(stmt.typeParameters, model, unitPath);
         if (stmt.predicate != null) {
-          this.sharedNodes.register(stmt.predicate as Node);
+          this.sharedNodes.registerShared(stmt.predicate as Node, unitPath);
         }
       } else if (stmt is FunctionDeclaration) {
         this.#nameTypeParameters(stmt.func.typeParameters, model, unitPath);
         visitDecl(stmt.func as Node);
+        this.#shareDefaults(stmt.func.params, unitPath);
         if (stmt.func.contracts != null) {
           for (let c in stmt.func.contracts) {
-            this.sharedNodes.register(c as Node);
+            this.sharedNodes.registerShared(c as Node, unitPath);
           }
         }
       } else if (stmt is DeclareFunction) {
@@ -765,15 +835,20 @@ export final class OpenZirTypeResolver {
         }
       } else if (stmt is ClassDeclaration) {
         this.#nameTypeParameters(stmt.typeParameters, model, unitPath);
+        let {sealedVariants} = stmt;
+        if (sealedVariants != null) {
+          for (let variant in sealedVariants) { visitDecl(variant as Node); }
+        }
         for (let member in stmt.body) {
           visitDecl(member);
           if (member is ContractClause) {
-            this.sharedNodes.register(member as Node);
+            this.sharedNodes.registerShared(member as Node, unitPath);
           } else if (member is MethodDefinition) {
             this.#nameTypeParameters(member.typeParameters, model, unitPath);
+            this.#shareDefaults(member.params, unitPath);
             if (member.contracts != null) {
               for (let c in member.contracts) {
-                this.sharedNodes.register(c as Node);
+                this.sharedNodes.registerShared(c as Node, unitPath);
               }
             }
           }
@@ -784,9 +859,10 @@ export final class OpenZirTypeResolver {
           visitDecl(member);
           if (member is MethodSignature) {
             this.#nameTypeParameters(member.typeParameters, model, unitPath);
+            this.#shareDefaults(member.params, unitPath);
             if (member.contracts != null) {
               for (let c in member.contracts) {
-                this.sharedNodes.register(c as Node);
+                this.sharedNodes.registerShared(c as Node, unitPath);
               }
             }
           }
@@ -797,9 +873,10 @@ export final class OpenZirTypeResolver {
           visitDecl(member);
           if (member is MethodDefinition) {
             this.#nameTypeParameters(member.typeParameters, model, unitPath);
+            this.#shareDefaults(member.params, unitPath);
             if (member.contracts != null) {
               for (let c in member.contracts) {
-                this.sharedNodes.register(c as Node);
+                this.sharedNodes.registerShared(c as Node, unitPath);
               }
             }
           }
@@ -1047,8 +1124,15 @@ let REF_PATTERN_DROP = 91;
 final class BinaryWriter {
   buf = new ByteBuffer();
   var ok = true;
+  /** What could not be written, for `ZENA_ZIR_DEBUG`. */
+  var problem = '';
   var nodeTable: OpenZirNodeTable | null = null;
   var symTable: OpenZirSymbolTable | null = null;
+
+  #fail(problem: String): void {
+    if (this.ok) { this.problem = problem; }
+    this.ok = false;
+  }
 
   localSymId(sid: SymbolId): void {
     let raw = sid as i32;
@@ -1060,9 +1144,23 @@ final class BinaryWriter {
         this.str(span);
         return;
       }
-      this.ok = false;
+      this.#fail(`symbol ${st.get(raw)?.name ?? '?'}`);
     }
     this.i32(raw);
+  }
+
+  /**
+   * The key of a library's declaration, which gives another compile its
+   * symbol. Without a key, the reader looks the declaration up by its
+   * library and name; when that does not give it either, the entry stays
+   * out of the bundle.
+   */
+  globalKey(sid: SymbolId, unitPath: String, name: String, resolver: OpenZirTypeResolver | null): void {
+    let key = resolver?.globalKeyOfSymbolId(sid);
+    if (key == null && resolver != null && resolver.lookupGlobalSymbolId(unitPath, name) != sid) {
+      this.#fail(`symbol ${name}`);
+    }
+    this.optStr(key);
   }
 
   u8(v: i32): void {
@@ -1112,7 +1210,7 @@ final class BinaryWriter {
     if (resolver != null) {
       let encoded = resolver.encodeMemberKey(s);
       if (encoded == null) {
-        this.ok = false;
+        this.#fail(`member ${s}`);
         this.str(s);
       } else {
         this.str(encoded);
@@ -1221,27 +1319,70 @@ final class BinaryWriter {
     }
   }
 
+  /**
+   * Writes a node as its place in the source, since its id is another one
+   * in a compile that numbers another library's nodes before it. A node
+   * that neither table knows cannot be found again, so the body that holds
+   * it stays out of the bundle.
+   */
   nodeId(id: i32): void {
-    if (id < 0) {
-      this.i32(-1);
-      return;
-    }
+    if (!this.#portableNodeId(id)) { this.#fail(`node ${id}`); }
+  }
+
+  /** A node that only a message or a debug name uses: none, when unknown. */
+  detailNodeId(id: i32): void {
+    this.#portableNodeId(id);
+  }
+
+  #portableNodeId(id: i32): boolean {
     let nt = this.nodeTable;
-    let span = if (nt != null) nt.spanOfId(id) else null;
+    if (id < 0 || nt == null) {
+      this.i32(if (id < 0) -1 else id);
+      return true;
+    }
+    let span = nt.spanOfId(id);
     if (span != null) {
       this.i32(-2);
       this.str(span);
-    } else {
-      this.i32(id);
+      return true;
     }
+    let key = nt.sharedKeyOfId(id);
+    if (key != null) {
+      this.i32(-3);
+      this.str(key);
+      return true;
+    }
+    this.i32(-1);
+    return false;
+  }
+
+  /** The symbols that this library declares; a name of another is dropped. */
+  detailSymbols(symbols: Array<Symbol>): void {
+    let st = this.symTable;
+    let known = new Array<Symbol>(symbols.length);
+    for (let s in symbols) {
+      if (st == null || st.spanOfId(s.id as i32) != null) { known.push(s); }
+    }
+    this.i32(known.length);
+    for (let s in known) { this.localSymId(s.id); }
   }
 
   optNodeId(node: Node | null): void {
     if (node == null) {
       this.i32(-1);
-    } else {
-      this.nodeId(node.id as i32);
+      return;
     }
+    let known = this.nodeTable?.holds(node.id as i32) ?? true;
+    if (!known && node is ContractClause && node.condition is AsExpression) {
+      // The clause that a cast to a template literal type gets when it is
+      // lowered (`#lowerAs`). No source has it, but it follows from the cast.
+      this.i32(-4);
+      this.str(node.text);
+      this.nodeId(node.condition.id as i32);
+      return;
+    }
+    if (!known) { this.#fail(`node at ${node.loc?.path ?? '?'}:${node.loc?.start ?? -1}`); }
+    this.nodeId(node.id as i32);
   }
 
   tryGuard(guard: OpenTryGuard, pool: OpenZirTypePool): void {
@@ -1319,13 +1460,19 @@ final class BinaryReader {
     return raw as SymbolId;
   }
 
+  /** The node that `BinaryWriter.nodeId` wrote; a place without one fails. */
+  #nodeAt(raw: i32, table: OpenZirNodeTable | null): Node | null {
+    let place = this.str();
+    let node = if (raw == -2) table?.getBySpan(place) else table?.getByShared(place);
+    if (node == null) { this.ok = false; }
+    return node;
+  }
+
   readNodeId(): i32 {
     let raw = this.i32();
-    if (raw == -2) {
-      let span = this.str();
-      let nt = this.nodeTable;
-      let n = if (nt != null) nt.getBySpan(span) else null;
-      return if (n != null) n.id as i32 else -1;
+    if (raw == -2 || raw == -3) {
+      let node = this.#nodeAt(raw, this.nodeTable);
+      return if (node != null) node.id as i32 else -1;
     }
     return raw;
   }
@@ -1334,9 +1481,15 @@ final class BinaryReader {
     let raw = this.i32();
     if (raw == -1) { return null; }
     let table = nt ?? this.nodeTable;
-    if (raw == -2) {
-      let span = this.str();
-      return if (table != null) table.getBySpan(span) else null;
+    if (raw == -2 || raw == -3) { return this.#nodeAt(raw, table); }
+    if (raw == -4) {
+      let text = this.str();
+      let cast = this.optNode(table);
+      if (cast is AsExpression) {
+        return new ContractClause(ContractKind.Where, cast, ContractMode.Checked, text, cast.loc);
+      }
+      this.ok = false;
+      return null;
     }
     return if (table != null) table.get(raw) else null;
   }
@@ -1566,7 +1719,7 @@ function encodeOpenRef(
       w.str(unitPath);
       w.i32(symbolId as i32);
       w.str(name);
-      w.optStr(if (resolver != null) resolver.globalKeyOfSymbolId(symbolId) else null);
+      w.globalKey(symbolId, unitPath, name, resolver);
       w.optTypeList(typeArgs, pool);
       w.optSemType(chosenOverload, pool);
       return true;
@@ -1576,7 +1729,7 @@ function encodeOpenRef(
       w.str(unitPath);
       w.i32(symbolId as i32);
       w.str(name);
-      w.optStr(if (resolver != null) resolver.globalKeyOfSymbolId(symbolId) else null);
+      w.globalKey(symbolId, unitPath, name, resolver);
       w.bool(rawRead);
       return true;
     }
@@ -1852,7 +2005,7 @@ function encodeOpenRef(
       w.str(unitPath);
       w.i32(symbolId as i32);
       w.str(name);
-      w.optStr(if (resolver != null) resolver.globalKeyOfSymbolId(symbolId) else null);
+      w.globalKey(symbolId, unitPath, name, resolver);
       w.semType(fnType, pool);
       w.optTypeList(typeArgs, pool);
       w.bool(isFunctionId);
@@ -2103,8 +2256,9 @@ function encodeOpenRef(
       w.u8(REF_INTRINSIC);
       w.str(name);
       w.optNodeId(call as Node);
-      w.i32(if (sym != null) sym.id as i32 else -1);
-      w.optStr(if (sym != null && resolver != null) resolver.globalKeyOfSymbolId(sym.id) else null);
+      let gKey = if (sym != null) resolver?.globalKeyOfSymbolId(sym.id) else null;
+      if (sym != null && gKey == null) { w.localSymId(sym.id); } else { w.i32(if (sym != null) sym.id as i32 else -1); }
+      w.optStr(gKey);
       w.optSemType(expectedType, pool);
       return true;
     }
@@ -2543,7 +2697,7 @@ function decodeOpenRef(
   if (tag == REF_INTRINSIC) {
     let name = r.str();
     let call = r.optNode(nodeTable);
-    let symId = r.i32();
+    let symId = r.readLocalSymId() as i32;
     let gKey = r.optStr();
     let expT = r.optSemType(pool);
     let sym = if (gKey != null && resolver != null) {
@@ -2672,7 +2826,7 @@ function writeOpenSources(w: BinaryWriter, sources: OpenSources) {
   // Per-instruction AST node ids.
   w.i32(sources.nodes.length);
   for (let n in sources.nodes) {
-    w.optNodeId(n);
+    w.detailNodeId(if (n != null) n.id as i32 else -1);
   }
 
   // SSA value -> SymbolId[] (sorted by value id).
@@ -2682,9 +2836,7 @@ function writeOpenSources(w: BinaryWriter, sources: OpenSources) {
   w.i32(nameKeys.length);
   for (let k in nameKeys) {
     w.i32(k);
-    let syms = sources.names[k];
-    w.i32(syms.length);
-    for (let s in syms) { w.i32(s.id as i32); }
+    w.detailSymbols(sources.names[k]);
   }
 
   // varId -> SymbolId (sorted by varId).
@@ -2694,7 +2846,8 @@ function writeOpenSources(w: BinaryWriter, sources: OpenSources) {
   w.i32(varKeys.length);
   for (let k in varKeys) {
     w.i32(k);
-    w.i32(sources.variables[k].id as i32);
+    let variable = growable<Symbol>([sources.variables[k]]);
+    w.detailSymbols(variable);
   }
 
   // Borrow events.
@@ -2702,10 +2855,10 @@ function writeOpenSources(w: BinaryWriter, sources: OpenSources) {
   for (let ev in sources.borrowEvents) {
     w.i32(ev.block);
     w.i32(ev.pos);
-    w.i32(ev.symbolId as i32);
+    w.localSymId(ev.symbolId);
     w.str(ev.name);
     w.bool(ev.isBirth);
-    w.i32(ev.exprNodeId);
+    w.detailNodeId(ev.exprNodeId);
   }
 
   // Move events.
@@ -2713,10 +2866,10 @@ function writeOpenSources(w: BinaryWriter, sources: OpenSources) {
   for (let ev in sources.moveEvents) {
     w.i32(ev.block);
     w.i32(ev.pos);
-    w.i32(ev.symbolId as i32);
+    w.localSymId(ev.symbolId);
     w.str(ev.name);
     w.u8(ev.kind as i32);
-    w.i32(ev.exprNodeId);
+    w.detailNodeId(ev.exprNodeId);
   }
 }
 
@@ -2861,7 +3014,7 @@ function readOpenSources(
     if (sc < 0) { r.ok = false; return null; }
     let list = new Array<Symbol>(sc);
     for (var j = 0; j < sc; j += 1) {
-      let sid = r.i32();
+      let sid = r.readLocalSymId() as i32;
       let sym = if (symTable != null) symTable.get(sid) else null;
       if (sym != null) { list.push(sym); }
     }
@@ -2874,10 +3027,11 @@ function readOpenSources(
   if (varCount < 0) { r.ok = false; return null; }
   for (var i = 0; i < varCount; i += 1) {
     let vid = r.i32();
-    let sid = r.i32();
-    let sym = if (symTable != null) symTable.get(sid) else null;
-    if (sym != null) {
-      sources.variables[vid] = sym;
+    let known = r.i32();
+    for (var j = 0; j < known; j += 1) {
+      let sid = r.readLocalSymId() as i32;
+      let sym = if (symTable != null) symTable.get(sid) else null;
+      if (sym != null) { sources.variables[vid] = sym; }
     }
   }
 
@@ -2886,10 +3040,10 @@ function readOpenSources(
   for (var i = 0; i < borrowCount; i += 1) {
     let block = r.i32();
     let pos = r.i32();
-    let sid = r.i32() as SymbolId;
+    let sid = r.readLocalSymId();
     let name = r.str();
     let isBirth = r.bool();
-    let exprId = r.i32();
+    let exprId = r.readNodeId();
     let loc = if (exprId >= 0 && nodeTable != null) nodeTable.get(exprId)?.loc ?? null else null;
     sources.borrowEvents.push(new OpenBorrowEvent(block, pos, sid, name, isBirth, exprId, loc));
   }
@@ -2899,7 +3053,7 @@ function readOpenSources(
   for (var i = 0; i < moveCount; i += 1) {
     let block = r.i32();
     let pos = r.i32();
-    let sid = r.i32() as SymbolId;
+    let sid = r.readLocalSymId();
     let name = r.str();
     let kindRaw = r.u8();
     let kind = if (kindRaw == OpenMoveKind.Birth as i32) {
@@ -2909,7 +3063,7 @@ function readOpenSources(
     } else {
       OpenMoveKind.Move
     };
-    let exprId = r.i32();
+    let exprId = r.readNodeId();
     let loc = if (exprId >= 0 && nodeTable != null) nodeTable.get(exprId)?.loc ?? null else null;
     sources.moveEvents.push(new OpenMoveEvent(block, pos, sid, name, kind, exprId, loc));
   }
@@ -3240,12 +3394,11 @@ function writeExplosionSummary(
   for (let c in exp.calls) {
     w.u8(c.kind as i32);
     w.i32(c.symbolId as i32);
-    let gKey = if (resolver != null && c.kind == OpenExplodeCallKind.Func) {
-      resolver.globalKeyOfSymbolId(c.symbolId)
+    if (c.kind == OpenExplodeCallKind.Func) {
+      w.globalKey(c.symbolId, '', '', resolver);
     } else {
-      null
-    };
-    w.optStr(gKey);
+      w.optStr(null);
+    }
     w.optSemType(c.ownerType, pool);
     w.optMemberKey(c.memberKey, resolver);
     w.optTypeList(c.typeArgs, pool);
@@ -3307,6 +3460,7 @@ function readExplosionSummary(
     let rawSymId = r.i32() as SymbolId;
     let gKey = r.optStr();
     let looked = if (gKey != null && resolver != null) resolver.lookupGlobalSymbolIdByKey(gKey) else noSymbolId;
+    if (gKey != null && resolver != null && looked == noSymbolId) { r.ok = false; }
     let symId = if (looked != noSymbolId) looked else rawSymId;
     let ownerType = r.optSemType(pool);
     let memberKey = r.optMemberKey(resolver);
@@ -3357,7 +3511,7 @@ function writeOpenSummary(
     w.str(fd.unitPath);
     w.i32(fd.symbolId as i32);
     w.str(fd.name);
-    w.optStr(if (resolver != null) resolver.globalKeyOfSymbolId(fd.symbolId) else null);
+    w.globalKey(fd.symbolId, fd.unitPath, fd.name, resolver);
     w.optTypeList(fd.typeArgs, pool);
     w.bool(fd.asValue);
     w.optSemType(fd.chosenOverload, pool);
@@ -3370,7 +3524,7 @@ function writeOpenSummary(
     w.str(gd.unitPath);
     w.i32(gd.symbolId as i32);
     w.str(gd.name);
-    w.optStr(if (resolver != null) resolver.globalKeyOfSymbolId(gd.symbolId) else null);
+    w.globalKey(gd.symbolId, gd.unitPath, gd.name, resolver);
     w.bool(gd.isWritten);
   }
 
@@ -4022,10 +4176,20 @@ export function fnv1aHex(text: String): String {
 }
 
 /**
- * Computes a deterministic hash over one module's export signature map,
- * using canonical process-independent type signatures.
+ * Hashes what one library shows the libraries that import it: the types of
+ * its exports, and its source without the bodies that no importer reads.
+ *
+ * The types alone do not do. A class, interface, enum or alias has only its
+ * name there, and an importer's bodies hold more of it: a clause they
+ * inherit, a refinement's predicate, a default argument, an enum's value,
+ * the members a call was resolved among. The types stay in the hash for
+ * what the checker infers from another library.
  */
-export function computeSingleUnitExportHash(sig: HashMap<String, Type>): String {
+export function computeUnitInterfaceHash(
+  sig: HashMap<String, Type>,
+  source: String,
+  ast: Module | null,
+): String {
   let names = new Array<String>();
   for (let {key as n} in sig) { names.push(n); }
   sortStrings(names);
@@ -4036,7 +4200,56 @@ export function computeSingleUnitExportHash(sig: HashMap<String, Type>): String 
     sb.append(canonicalTypeSignature(sig[n]));
     sb.append('\n');
   }
+  var from = 0;
+  if (ast != null) {
+    for (let body in bodiesNoImporterReads(ast)) {
+      // A body without a place, or out of order, stays in the hash.
+      let {loc} = body;
+      if (loc != null && loc.start >= from && loc.end <= source.length) {
+        sb.append(source.sliceBytes(from, loc.start));
+        sb.append('{}');
+        from = loc.end;
+      }
+    }
+  }
+  sb.append(source.sliceBytes(from, source.length));
   return fnv1aHex(sb.toString());
+}
+
+/**
+ * The bodies of `ast` that change nothing for an importer, in the order of
+ * the source: those of functions, methods and accessors with a written
+ * type, and of constructors. A body whose type is inferred is part of the
+ * interface, and so is a closure in a default argument.
+ */
+function bodiesNoImporterReads(ast: Module): Array<BlockStatement> {
+  let bodies = new Array<BlockStatement>();
+  let add = (body: Node | null) => {
+    if (body is BlockStatement) { bodies.push(body); }
+  };
+  let addMembers = (members: GrowableArray<Node>) => {
+    for (let member in members) {
+      if (member is MethodDefinition) {
+        if (member.returnType != null || member.isConstructor) { add(member.body); }
+      } else if (member is AccessorDeclaration) {
+        let {getter, setter} = member;
+        let set = if (setter is SetterInfo) setter.body else null;
+        // They may be written in either order.
+        let setFirst = (setter?.loc?.start ?? 0) < (getter?.loc?.start ?? 0);
+        add(if (setFirst) set else getter);
+        add(if (setFirst) getter else set);
+      }
+    }
+  };
+  for (let statement in ast.body) {
+    match (statement) {
+      case FunctionDeclaration {func}: if (func.returnType != null) { add(func.body as Node); }
+      case ClassDeclaration {body}: addMembers(body)
+      case MixinDeclaration {body}: addMembers(body)
+      case _: {}
+    }
+  }
+  return bodies;
 }
 
 /**
@@ -4325,6 +4538,11 @@ function primFromTag(tag: i32): Type | null {
   };
 }
 
+/**
+ * Writes `t` so that another compile can make it again. False when it cannot:
+ * with a `resolver`, a declared type is written by its declaration's name,
+ * since its unique key holds the id of a symbol.
+ */
 function writeSelfContainedType(
   w: BinaryWriter,
   t: Type,
@@ -4371,7 +4589,7 @@ function writeSelfContainedType(
         w.str(nom);
         return true;
       }
-      if (hasTp) { return false; }
+      if (hasTp || resolver != null) { return false; }
       w.u8(TP_NOMINAL_KEY);
       w.str(key);
       return true;
@@ -4394,7 +4612,7 @@ function writeSelfContainedType(
         w.str(nom);
         return true;
       }
-      if (hasTp) { return false; }
+      if (hasTp || resolver != null) { return false; }
       w.u8(TP_NOMINAL_KEY);
       w.str(key);
       return true;
@@ -4406,6 +4624,7 @@ function writeSelfContainedType(
         w.str(nom);
         return true;
       }
+      if (resolver != null) { return false; }
       w.u8(TP_NOMINAL_KEY);
       w.str(key);
       return true;
@@ -4868,7 +5087,7 @@ function canonicalizeBodyKey(
   key: String,
   nodeTable: OpenZirNodeTable | null,
   resolver: OpenZirTypeResolver | null,
-): String {
+): String | null {
   if (nodeTable == null && resolver == null) { return key; }
   let c1 = indexOfByte(key, 58, 0); // ':'
   if (c1 < 0) { return key; }
@@ -4880,7 +5099,14 @@ function canonicalizeBodyKey(
     let nid = parseNonNegI32(idStr);
     if (nid >= 0) {
       let span = nodeTable.spanOfId(nid);
-      if (span != null) { outId = `l${span}`; }
+      let shared = if (span == null) nodeTable.sharedKeyOfId(nid) else null;
+      if (span != null) {
+        outId = `l${span}`;
+      } else if (shared != null) {
+        outId = `x${shared}`;
+      } else {
+        return null;
+      }
     }
   }
   if (c2 < 0) { return `${prefix}:${outId}`; }
@@ -4914,17 +5140,16 @@ function summarySuffixOf(key: String) {
   return '';
 }
 
+/** `key` with its node as a place, or null when no table knows the node. */
 function canonicalizeCacheKey(
   key: String,
   nodeTable: OpenZirNodeTable | null,
   resolver: OpenZirTypeResolver | null,
-): String {
+): String | null {
   let suffix = summarySuffixOf(key);
-  if (suffix.length > 0) {
-    let base = key.sliceBytes(0, key.length - suffix.length);
-    return canonicalizeBodyKey(base, nodeTable, resolver) + suffix;
-  }
-  return canonicalizeBodyKey(key, nodeTable, resolver);
+  let base = key.sliceBytes(0, key.length - suffix.length);
+  let canonical = canonicalizeBodyKey(base, nodeTable, resolver);
+  return if (canonical != null) canonical + suffix else null;
 }
 
 function remapBodyKey(
@@ -4938,10 +5163,11 @@ function remapBodyKey(
   let c2 = indexOfByte(key, 58, c1 + 1);
   let idStr = if (c2 < 0) key.sliceBytes(c1 + 1, key.length) else key.sliceBytes(c1 + 1, c2);
   var outId = idStr;
-  if (idStr.length > 1 && idStr.getByteAt(0) == 108) { // 'l'
+  let isPlace = idStr.startsWith('l');
+  if (idStr.length > 1 && (isPlace || idStr.startsWith('x'))) {
     if (nodeTable == null) { return null; }
-    let span = idStr.sliceBytes(1, idStr.length);
-    let n = nodeTable.getBySpan(span);
+    let place = idStr.sliceBytes(1, idStr.length);
+    let n = if (isPlace) nodeTable.getBySpan(place) else nodeTable.getByShared(place);
     if (n == null) { return null; }
     outId = i32ToString(n.id as i32);
   }
@@ -4995,36 +5221,55 @@ export function encodeOpenZirModuleBundle(
   resolver: OpenZirTypeResolver | null = null,
   nodeTable: OpenZirNodeTable | null = null,
   symTable: OpenZirSymbolTable | null = null,
+  omitted: GrowableArray<String> | null = null,
 ): ByteArray | null {
   let pool = new OpenZirTypePool();
   let payload = new BinaryWriter();
-  payload.nodeTable = nodeTable;
-  payload.symTable = symTable;
+  // Writes the entries of `keys` that another compile can read. Each has a
+  // writer of its own, so that one that cannot be written leaves no bytes.
+  let writeEntries = (
+    keys: GrowableArray<String>,
+    write: (entry: BinaryWriter, key: String) => boolean,
+  ) => {
+    let written = new HashSet<String>();
+    let entries = new ByteBuffer();
+    sortStrings(keys);
+    for (let k in keys) {
+      let entry = new BinaryWriter();
+      entry.nodeTable = nodeTable;
+      entry.symTable = symTable;
+      let key = canonicalizeCacheKey(k, nodeTable, resolver);
+      if (key != null) { entry.str(key); }
+      if (key != null && write(entry, k) && entry.ok) {
+        written.add(k);
+        entries.writeBytes(entry.buf.toByteArray());
+      } else if (omitted != null) {
+        omitted.push(`${k} (${if (key == null) 'key' else entry.problem})`);
+      }
+    }
+    payload.i32(written.size);
+    payload.buf.writeBytes(entries.toByteArray());
+    return written;
+  };
 
-  // Sort body keys and encode bodies into `payload` (populating `pool`).
   let bodyKeys = new Array<String>(cache.bodies.size);
   for (let {key as k} in cache.bodies) { bodyKeys.push(k); }
-  sortStrings(bodyKeys);
-  payload.i32(bodyKeys.length);
-  for (let k in bodyKeys) {
-    payload.str(canonicalizeCacheKey(k, nodeTable, resolver));
-    if (!writeOpenBodyPayload(payload, cache.bodies[k], pool, includeSources, resolver)) {
-      return null;
+  let bodies = writeEntries(bodyKeys, (entry, k) =>
+    writeOpenBodyPayload(entry, cache.bodies[k], pool, includeSources, resolver));
+
+  // A summary without its body would be read for a body that is not there.
+  let sumKeys = new Array<String>(cache.summaries.size);
+  for (let {key as k} in cache.summaries) {
+    if (bodies.has(k.sliceBytes(0, k.length - summarySuffixOf(k).length))) {
+      sumKeys.push(k);
+    } else if (omitted != null) {
+      omitted.push(`${k} (body)`);
     }
   }
-
-  // Sort summary keys and encode summaries into `payload` (populating `pool`).
-  let sumKeys = new Array<String>(cache.summaries.size);
-  for (let {key as k} in cache.summaries) { sumKeys.push(k); }
-  sortStrings(sumKeys);
-  payload.i32(sumKeys.length);
-  for (let k in sumKeys) {
-    payload.str(canonicalizeCacheKey(k, nodeTable, resolver));
-    writeOpenSummary(payload, cache.summaries[k], pool, resolver);
-  }
-  if (!payload.ok) {
-    return null;
-  }
+  writeEntries(sumKeys, (entry, k) => {
+    writeOpenSummary(entry, cache.summaries[k], pool, resolver);
+    return true;
+  });
 
   // Now write final bundle: Header | ModuleSummary | TypePool | Payload.
   let w = new BinaryWriter();
