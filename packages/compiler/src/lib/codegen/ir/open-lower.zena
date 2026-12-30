@@ -8643,18 +8643,24 @@ final class OpenFunctionLowerer {
       if (propName.startsWith('#')) {
         this.#bail('private interface member assign');
       }
-      if (op != null) {
-        this.#bail('interface compound member assign');
-      }
       let it = objT as InterfaceType;
       let rawMemT = this.#nodeType(me as Node);
       if (!isSupportedValueType(rawMemT)) {
         this.#bail('unsupported interface member assign type');
       }
       let memT = canonicalType(rawMemT);
-      let rawVal = this.#lowerExpr(ae.value, memT);
+      var val = -1;
+      if (op == null) {
+        val = this.#lowerExpr(ae.value, memT);
+      } else {
+        let gref = this.b.addRef(new OpenRefInterfaceMethod(it, 'get#' + propName, null));
+        let cur = this.#recordValType(this.b.callFunc(gref, oneArg(obj), this.#openTypeOf(memT)), memT);
+        let rhs = this.#lowerExpr(ae.value, memT);
+        if (!this.reachable) { return -1; }
+        val = this.#lowerCompoundOp(op, cur, rhs, memT, ae as Node);
+      }
       if (!this.reachable) { return -1; }
-      let val = this.#coerceValue(rawVal, memT);
+      val = this.#coerceValue(val, memT);
       if (this.watchedFieldDirty) {
         this.#lowerActiveMutableInvariants(false);
       }
