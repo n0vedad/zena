@@ -1866,6 +1866,28 @@ export final class Specializer implements SpecializerInterface {
     return decorated != null && decorated.has(fieldName);
   }
 
+  /**
+   * Registers the accessors of the fields that a case class declares in its
+   * header, as those of the fields in its body are, for the vtable of an
+   * interface that has a field of the name.
+   */
+  #registerCaseFieldAccessors(ct: ClassType, cd: Node | null, sourceModel: SemanticModel): void {
+    let caseParams = match (cd) {
+      case ClassDeclaration {caseParams}: caseParams
+      case SealedVariant {params}: params
+      case _: null
+    };
+    if (caseParams == null) { return; }
+    for (let {name, mutability} in caseParams) {
+      let fieldName = name.name;
+      if (fieldName.startsWith("#")) { continue; }
+      this.registerClassMethod(ct, cd, `get#${fieldName}`, null, true, false, fieldName, sourceModel);
+      if (mutability == "var") {
+        this.registerClassMethod(ct, cd, `set#${fieldName}`, null, false, true, fieldName, sourceModel);
+      }
+    }
+  }
+
   populateClassStructAndMethods(ct: ClassType, cd: Node | null, sourceModel: SemanticModel): void {
     let cKey = getClassKey(ct);
     if (!this.pass.wasm.classInfos.has(cKey)) {
@@ -2188,6 +2210,7 @@ export final class Specializer implements SpecializerInterface {
         let dFunc = this.registerClassMethod(ct, cd, releaseMemberOf(ct), null, false, false, null, sourceModel);
         dFunc.isSyntheticRelease = true;
       }
+      this.#registerCaseFieldAccessors(ct, cd, sourceModel);
     }
 
     if (vst.fields.length == 0) {
