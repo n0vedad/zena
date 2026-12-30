@@ -1,0 +1,185 @@
+// @mode: run
+// @result: 0
+
+// A default value that depends on a type parameter of the function, or of
+// its class, is evaluated by the caller with the call's type arguments.
+// These calls used to stop the compiler: "open call arg", "closure pair
+// type mismatch", "constructor missing".
+function parameter<T>(value: T, other: T = value): T {
+  return other;
+}
+
+function closure<T>(value: T, change: (value: T) => T = (value) => value): T {
+  return change(value);
+}
+
+function capturing<T>(value: T, make: () => T = () => value): T {
+  return make();
+}
+
+function identity<T>(value: T): T {
+  return value;
+}
+
+function named<T>(value: T, change: (value: T) => T = identity): T {
+  return change(value);
+}
+
+function constructed<T>(value: T, list: GrowableArray<T> = new GrowableArray<T>()): GrowableArray<T> {
+  list.push(value);
+  return list;
+}
+
+function tuple<A, B>(a: A, b: B, both: (B, A) = (b, a)): (B, A) {
+  return both;
+}
+
+/** The default calls a function that has a default of its own. */
+function nested<T>(value: T, other: T = closure(value)): T {
+  return other;
+}
+
+/** The caller's type parameter is the callee's type argument. */
+function forwarded<U>(value: U): GrowableArray<U> {
+  return closure(constructed(value));
+}
+
+interface Named {
+  name(): String;
+}
+
+class Person implements Named {
+  name(): String {
+    return 'person';
+  }
+}
+
+function adapted<T extends Named>(value: T, named: Named = value): String {
+  return named.name();
+}
+
+class Cell<T> {
+  let value: T;
+  let change: (value: T) => T;
+
+  new(this.value, this.change = (value) => value) {}
+
+  get(): T {
+    let {change} = this;
+    return change(this.value);
+  }
+
+  apply(change: (value: T) => T = (value) => value): T {
+    return change(this.value);
+  }
+
+  own(make: () => T = () => this.value): T {
+    return make();
+  }
+
+  convert<U>(value: U, change: (own: T, value: U) => U = (own, value) => value): U {
+    return change(this.value, value);
+  }
+}
+
+class Cells {
+  static of<U>(value: U, make: (value: U) => Cell<U> = (value) => new Cell(
+    value
+  )): Cell<U> {
+    return make(value);
+  }
+}
+
+class Derived<K> extends Cell<K> {
+  new(value: K) : super(value) {}
+
+  /** Calls an inherited method with a default from inside a generic class. */
+  again(): K {
+    return this.apply();
+  }
+}
+
+class Text extends Cell<String> {
+  new(value: String) : super(value) {}
+}
+
+mixin Changes<T> {
+  changed(value: T, change: (value: T) => T = (value) => value): T {
+    return change(value);
+  }
+}
+
+class Numbers with Changes<i32> {}
+
+class Words with Changes<String> {}
+
+/** A default that reads an earlier parameter, left out in `super(...)`. */
+class Sum {
+  let total: i32;
+  new(a: i32, b: i32 = a + 1) : total = a + b {}
+}
+
+class Doubled extends Sum {
+  new(a: i32) : super(a * 2) {}
+}
+
+export function main(): i32 {
+  if (parameter(1) != 1 || parameter('a') != 'a') {
+    return 1;
+  }
+  if (closure(1) != 1 || closure('a') != 'a' || closure(2.5) != 2.5) {
+    return 2;
+  }
+  if (capturing(1) != 1 || capturing('a') != 'a') {
+    return 3;
+  }
+  if (named(1) != 1 || named('a') != 'a') {
+    return 4;
+  }
+  if (constructed(7)[0] != 7 || constructed('a')[0] != 'a') {
+    return 5;
+  }
+  if (tuple(1, 'a') != ('a', 1)) {
+    return 6;
+  }
+  if (nested(1) != 1 || nested('a') != 'a') {
+    return 7;
+  }
+  if (forwarded(7)[0] != 7 || forwarded('a')[0] != 'a') {
+    return 8;
+  }
+  if (adapted(new Person()) != 'person') {
+    return 9;
+  }
+  if (new Cell(1).get() != 1 || new Cell('a').get() != 'a') {
+    return 10;
+  }
+  if (new Cell(1).apply() != 1 || new Cell('a').apply() != 'a') {
+    return 11;
+  }
+  if (new Cell(1).own() != 1 || new Cell('a').own() != 'a') {
+    return 12;
+  }
+  if (new Cell(1).convert('a') != 'a' || new Cell('a').convert(1) != 1) {
+    return 13;
+  }
+  if (Cells.of(1).value != 1 || Cells.of('a').value != 'a') {
+    return 14;
+  }
+  if (new Derived(1).get() != 1 || new Derived('a').get() != 'a') {
+    return 15;
+  }
+  if (new Derived(1).again() != 1 || new Derived('a').apply() != 'a') {
+    return 16;
+  }
+  if (new Text('a').get() != 'a' || new Text('a').apply() != 'a') {
+    return 17;
+  }
+  if (new Numbers().changed(1) != 1 || new Words().changed('a') != 'a') {
+    return 18;
+  }
+  if (new Sum(1).total != 3 || new Doubled(1).total != 5) {
+    return 19;
+  }
+  return 0;
+}

@@ -242,11 +242,21 @@ export sealed class OpenRef {
     fnType: FunctionType,
     typeArgs: Array<Type> | null = null,
   )
-  /** Closure context and pair allocation for a `FunctionExpression`. */
+  /**
+   * Closure context and pair allocation for a `FunctionExpression`.
+   *
+   * The closure is specialized with the body that makes it. One in a
+   * default value of a generic callee (`inDefaultValue`) is made by the
+   * caller instead, and is the closure for the call's `calleeClass` and
+   * `calleeTypeArguments`.
+   */
   case OpenRefClosureNew(
     closureNode: FunctionExpression,
     capturesThis: boolean,
     captureSyms: Array<SymbolId>,
+    inDefaultValue: boolean = false,
+    calleeClass: ClassType | null = null,
+    calleeTypeArguments: Array<Type> | null = null,
   )
   /**
    * The function value of `node` as a value of the `sendable` type
