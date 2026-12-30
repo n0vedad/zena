@@ -1224,8 +1224,8 @@ export function sortedFieldNames(rec: RecordType): GrowableArray<String> {
  * type written in source), shared by every instantiation and
  * substitution of its type: these never change under substitution,
  * and copying them onto each result was most of what a FunctionType
- * carried. Immutable, but for `declaration` and `usesPlainSlot`, which
- * the code that registers a method sets once.
+ * carried. Immutable, but for `declaration`, `usesPlainSlot` and
+ * `slotSignature`, which the code that registers a method sets once.
  */
 export final class FunctionDeclInfo {
   parameterNames: GrowableArray<String> | null;
@@ -1257,6 +1257,16 @@ export final class FunctionDeclInfo {
    * even where a subclass adds overloads of its own.
    */
   var usesPlainSlot = false;
+  /**
+   * For a class method: the signature whose key names this one's slot
+   * when it is not the plain name, or null for a signature that is not
+   * a class method's. It is the signature as declared, with the class's
+   * type parameters in it, and an override takes it from the signature
+   * it overrides. So the slot of `put(value: T)` has one name in the
+   * class that declares it, at a call on a `Cell<i32>`, and in a
+   * subclass of `Cell<i32>` that declares `put(value: i32)`.
+   */
+  var slotSignature: FunctionType | null = null;
 
   new(
     this.parameterNames,

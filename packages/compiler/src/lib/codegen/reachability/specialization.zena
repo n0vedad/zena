@@ -1279,16 +1279,17 @@ export final class Specializer implements SpecializerInterface {
                   // method it overrides and type parameters of its own,
                   // which are the ones its body names.
                   let own = if (methodNode != null) overloadDeclaredBy(ft, methodNode) else null;
-                  if (own != null && (sigKey == "" || getSignatureKey(own) == sigKey)) {
+                  if (own != null &&
+                      (sigKey == "" || classMethodSlotName(baseName, own) == slotName)) {
                     methodTypeNode = own;
                   } else if (specIdx >= 0 && sigKey == "") {
                     methodTypeNode = ft;
-                  } else if (getSignatureKey(ft) == sigKey) {
+                  } else if (classMethodSlotName(baseName, ft) == slotName) {
                     methodTypeNode = ft;
                   } else if (ft.overloads != null) {
                     let ovs = ft.overloads as GrowableArray<FunctionType>;
                     for (let ov in ovs) {
-                      if (getSignatureKey(ov) == sigKey) {
+                      if (classMethodSlotName(baseName, ov) == slotName) {
                         methodTypeNode = ov;
                         break;
                       }

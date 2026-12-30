@@ -1,0 +1,95 @@
+// @mode: run
+// @stdout: base 12 32 32\ngeneric 12 42 42 142\nadded 12 5\ninterface 12 32 42 56\noperator 12 32
+
+// Overloads of a method of a generic class, inherited and overridden. A
+// subclass writes a parameter's type as the superclass's type argument,
+// or as a type parameter of its own, and still overrides the overload.
+
+interface Sink<T> {
+  put(value: T): i32;
+  put(value: T, times: i32): i32;
+}
+
+class Cell<T> implements Sink<T> {
+  put(value: T): i32 {
+    return 1;
+  }
+
+  put(value: T, times: i32): i32 {
+    return 2;
+  }
+
+  operator [](key: T): i32 {
+    return 1;
+  }
+
+  operator [](key: String): i32 {
+    return 2;
+  }
+}
+
+class Numbers extends Cell<i32> {
+  put(value: i32): i32 {
+    return 3;
+  }
+
+  operator [](key: i32): i32 {
+    return 3;
+  }
+}
+
+class Other<U> extends Cell<U> {
+  put(value: U): i32 {
+    return 4;
+  }
+}
+
+// Overrides the method of the generic class between it and `Cell`.
+class Words extends Other<String> {
+  put(value: String): i32 {
+    return super.put(value) + 10;
+  }
+}
+
+class Added extends Cell<i32> {
+  put(value: String): i32 {
+    return 5;
+  }
+}
+
+// Not generic itself, and called through the generic interface.
+class Plain implements Sink<i32> {
+  put(value: i32): i32 {
+    return 5;
+  }
+
+  put(value: i32, times: i32): i32 {
+    return 6;
+  }
+}
+
+function through<T>(cell: Cell<T>, value: T): i32 {
+  return cell.put(value) * 10 + cell.put(value, 2);
+}
+
+function sink<T>(cell: Sink<T>, value: T): i32 {
+  return cell.put(value) * 10 + cell.put(value, 2);
+}
+
+function read(cell: Cell<i32>): i32 {
+  return cell[1] * 10 + cell['a'];
+}
+
+export function main(): void {
+  let numbers = new Numbers();
+  console.log(`base ${through(new Cell<i32>(), 1)} ${through(numbers, 1)} ${
+    numbers.put(1) * 10 + numbers.put(1, 2)}`);
+  let other = new Other<i32>();
+  console.log(`generic ${through(new Cell<String>(), 'a')} ${through(other, 1)} ${
+    other.put(1) * 10 + other.put(1, 2)} ${through(new Words(), 'a')}`);
+  let added = new Added();
+  console.log(`added ${through(added, 1)} ${added.put('a')}`);
+  console.log(`interface ${sink(new Cell<i32>(), 1)} ${sink(numbers, 1)} ${sink(other, 1)} ${
+    sink(new Plain(), 1)}`);
+  console.log(`operator ${read(new Cell<i32>())} ${read(numbers)}`);
+}

@@ -112,14 +112,18 @@ function usesPlainSlot(ft: FunctionType) {
 }
 
 /**
- * Records whether a method signature's vtable slot is its plain name
- * (`FunctionDeclInfo.usesPlainSlot`). Code generation names the slot,
- * at the declaration and at every call, from this alone.
+ * Records the vtable slot of a method signature: the one of the
+ * signature it overrides, `overridden`, or else a slot of its own, which
+ * is the plain name when `plain` is true and has the key of the
+ * signature otherwise (`FunctionDeclInfo.usesPlainSlot` and
+ * `slotSignature`). Code generation names the slot, at the declaration
+ * and at every call, from this alone.
  */
-function setUsesPlainSlot(ft: FunctionType, plain: boolean) {
+function setSlot(ft: FunctionType, overridden: FunctionType | null, plain: boolean) {
   let {info} = ft;
   if (info != null) {
-    info.usesPlainSlot = plain;
+    info.usesPlainSlot = if (overridden == null) plain else usesPlainSlot(overridden);
+    info.slotSignature = overridden?.info?.slotSignature ?? overridden ?? ft;
   }
 }
 
@@ -1530,11 +1534,10 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
             } else {
               null
             };
-            setUsesPlainSlot(methodType,
-                overriddenHere != null && usesPlainSlot(overriddenHere));
+            setSlot(methodType, overriddenHere, false);
             if (inheritedSignatures == null ||
                 findMatchingOverload(inheritedSignatures, existing) == null) {
-              setUsesPlainSlot(existing, false);
+              setSlot(existing, null, false);
             }
             if (existing.overloads == null) {
               let ovArray = growable<FunctionType>([existing]);
@@ -1565,7 +1568,7 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
               }
               if (matchingSuper != null) {
                 // An override fills the slot of the signature it overrides.
-                setUsesPlainSlot(methodType, usesPlainSlot(matchingSuper));
+                setSlot(methodType, matchingSuper, false);
                 if (matchingSuper.isFinal) {
                   ctx.error(
                     `Cannot override final method '${displayMemberName(methodName)}'.`,
@@ -1646,7 +1649,7 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
                 }
                 methodType.overloads = ownOverloads;
                 // A new signature beside inherited ones: its own slot.
-                setUsesPlainSlot(methodType, false);
+                setSlot(methodType, null, false);
                 let ownInfo = new MethodInfo(
                   methodType,
                   md.isAbstract,
@@ -1664,7 +1667,7 @@ export function registerClassDeclaration(ctx: CheckerContext, cd: ClassDeclarati
             } else {
               // The name's first signature: the plain slot, until a
               // second one declared here makes the method overloaded.
-              setUsesPlainSlot(methodType, true);
+              setSlot(methodType, null, true);
               let info = new MethodInfo(
                 methodType,
                 md.isAbstract, // isAbstract

@@ -50,6 +50,7 @@ import {
 } from '../codegen-utils.zena';
 import {
   allClassMembers, typeToValType, typeToStorageValType, mapReturnTypeToWasmResults, mapParamTypeToWasmParams, substituteTypeParamsInCodegen, getClosureStruct, getClassTypeParameters, getInterfaceTypeParameters, substituteTypeParamsInClassContext, eraseTypeParameters, findImplementedWellKnownInterface, findImplementedInterfaceType, findExtendedWellKnownInterface, recordWasmFields, recordsShareLayout, sortedOptionalNames, asyncIteratorPendingFuture, getNonNullableType, boxedRecordWithFields, InlineLayout, inlineLayoutOf, boxedTupleUnionLayout, isTupleOrTupleUnion, unwrapExtensionForEq, unwrapExtensionType, classCanBeHeldIn,
+  substituteChosenOverload,
 } from '../type-mapping.zena';
 
 import { dirName, normalizePath } from '../../module-resolver.zena';
@@ -3276,7 +3277,7 @@ export final class ReachabilityVisitor implements ReachabilityVisitorInterface {
     // The use's type names the signature it was instantiated from, which
     // tells the overloads of an overloaded method apart.
     this.pass.demandGenericInterfaceMethod(resolvedObj, propName, typeArgs, model,
-        if (miType.overloads != null) useType else null);
+        if (miType.overloads != null) substituteChosenOverload(useType, resolveType) else null);
   }
 
 
@@ -4039,7 +4040,7 @@ export final class ReachabilityVisitor implements ReachabilityVisitorInterface {
           }
           if (!hasErased && noOpenTypeParameters(resolvedArgs)) {
             this.pass.demandGenericInterfaceMethod(resolvedI, ic.key, resolvedArgs, model,
-                ic.chosenOverload);
+                substituteChosenOverload(ic.chosenOverload, resolveType));
           }
         }
       }

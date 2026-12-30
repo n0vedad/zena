@@ -1,6 +1,5 @@
 // @mode: run
 // @result: 1212
-// @skip: an overloaded method's slot has one name where it is registered and another at the call (#2034)
 
 // Two overloads of a method of a generic class, one of which takes the
 // class's type parameter. The calls are made on a receiver whose type

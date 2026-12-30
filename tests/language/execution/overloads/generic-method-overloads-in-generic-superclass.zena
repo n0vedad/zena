@@ -1,0 +1,48 @@
+// @mode: run
+// @result: 12323232
+
+// Overloads with type parameters of their own, in a generic class, and an
+// override of one of them.
+
+interface Picker<T> {
+  pick<R>(value: T, with: R): R;
+  pick<R>(value: T, with: R, other: R): R;
+}
+
+class Base<T> implements Picker<T> {
+  pick<R>(value: T, with: R): R {
+    return with;
+  }
+
+  pick<R>(value: T, with: R, other: R): R {
+    return other;
+  }
+}
+
+class Sub extends Base<i32> {
+  pick<R>(value: i32, with: R): R {
+    this.calls += 1;
+    return with;
+  }
+
+  var calls: i32 = 0;
+}
+
+function called(sub: Sub, base: Base<i32>, with: i32): i32 {
+  let before = sub.calls;
+  let result = base.pick(0, with) * 10 + base.pick(0, 0, 2);
+  return result + (sub.calls - before) * 20;
+}
+
+function viaInterface<T>(sub: Sub, picker: Picker<T>, value: T): i32 {
+  let before = sub.calls;
+  let result = picker.pick(value, 1) * 10 + picker.pick(value, 0, 2);
+  return result + (sub.calls - before) * 20;
+}
+
+export function main(): i32 {
+  let sub = new Sub();
+  let direct = sub.pick(0, 1) * 10 + sub.pick(0, 0, 2) + sub.calls * 20;
+  return called(sub, new Base<i32>(), 1) * 1000000 + called(sub, sub, 1) * 10000 +
+    direct * 100 + viaInterface(sub, sub, 0);
+}

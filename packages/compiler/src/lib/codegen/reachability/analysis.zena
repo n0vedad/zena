@@ -4554,6 +4554,28 @@ export final class ReachabilityAnalysis implements ReachabilityContext {
   }
 
   /**
+   * The name that `cType` registers its method `name` with the signature
+   * `wanted` under, when the method is overloaded in the class; null
+   * when it has one signature or none of them is `wanted`. The
+   * signatures are compared with the type arguments of the class
+   * substituted, as an interface's are.
+   */
+  #classOverloadSlot(cType: ClassType, name: String, wanted: FunctionType): String | null {
+    let member = if (let (true, info) = cType.members.get(name)) info.type else null;
+    if (!(member is FunctionType)) {
+      return null;
+    }
+    let wantedKey = getSignatureKey(wanted);
+    for (let overload in member.overloads ?? new Array<FunctionType>()) {
+      let inClass = substituteTypeParamsInClassContext(this.wasm, cType, overload as Type);
+      if (inClass is FunctionType && getSignatureKey(inClass) == wantedKey) {
+        return classMethodSlotName(name, overload);
+      }
+    }
+    return null;
+  }
+
+  /**
    * Builds the trampoline for one interface vtable slot of one class.
    * A generic slot (a recorded demand names it) first instantiates the
    * class's monomorphized copy — a class can join a demand's interface
@@ -4607,11 +4629,13 @@ export final class ReachabilityAnalysis implements ReachabilityContext {
       }
     }
     // A slot for one overload of an overloaded interface method: the class
-    // registers each of its overloads under the name plus its signature
-    // key, and a class with a single method of that name under the name.
+    // registers each of its overloads under a name of its own, and a
+    // class with a single method of that name under the name.
     let slotOverload = interfaceSlotOverload(this.wasm, iface, fName);
     if (slotOverload != null) {
-      let overloadName = slotOverload.methodName + getSignatureKey(slotOverload.overload);
+      let {methodName, overload} = slotOverload;
+      let overloadName = this.#classOverloadSlot(cType, methodName, overload) ??
+          methodName + getSignatureKey(overload);
       while (currClass != null && foundFunc == null) {
         let classKey = getClassKey(currClass);
         if (let (true, method) = this.wasm.classMethodMap.get(
@@ -4642,11 +4666,12 @@ export final class ReachabilityAnalysis implements ReachabilityContext {
           let subFt = substituteTypeParamsInCodegen(this.wasm, itParams, iface.typeArguments, ft);
           if (subFt is FunctionType) {
             let resolvedFt = subFt;
-            let sigKey = getSignatureKey(resolvedFt);
-            let mKeyWithSig = getClassMethodKey(getClassKey(currClass), fName + sigKey);
+            let overloadName = this.#classOverloadSlot(cType, fName, resolvedFt) ??
+                fName + getSignatureKey(resolvedFt);
+            let mKeyWithSig = getClassMethodKey(getClassKey(currClass), overloadName);
             if (this.wasm.classMethodMap.has(mKeyWithSig)) {
               foundFunc = this.wasm.classMethodMap[mKeyWithSig];
-              foundName = fName + sigKey;
+              foundName = overloadName;
               break;
             }
           }
