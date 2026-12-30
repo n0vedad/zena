@@ -4563,7 +4563,12 @@ final class OpenFunctionLowerer {
   }
 
   #emitFunctionAdaptation(expr: Expression, adaptation: FunctionAdaptation, val: i32): i32 {
-    let dstT = canonicalType(adaptation.target);
+    let target = canonicalType(adaptation.target);
+    let dstT: Type = if (adaptation.sourceNullable) {
+      new UnionType(growable<Type>([target, new NullType() as Type])) as Type
+    } else {
+      target
+    };
     let fref = this.b.addRef(new OpenRefFuncAdapt(expr, adaptation));
     return this.#recordValType(this.b.callFunc(fref, oneArg(val), this.#openTypeOf(dstT)), dstT);
   }

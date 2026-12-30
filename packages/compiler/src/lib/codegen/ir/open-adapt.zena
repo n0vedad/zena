@@ -561,19 +561,27 @@ export function specializeFuncAdapt(
   let expectedStruct = wrapper.functionAdaptationResolvedTargetStruct ??
       getClosureStruct(wasm, substituteTypeParamsInFunctionContext(wasm, func, fa.target) as FunctionType);
   let actualVt = new ValTypeRef(actualStruct) as ValType;
-  var pair = value;
-  if (!isValSubtype(cx.valueTypeOf(pair), actualVt)) {
-    pair = b.emit(IrOp.ref_cast, actualVt, pair, b.internType(actualVt));
-  }
-  let funcVal = b.emit(
-    IrOp.ref_func, expectedStruct.fields[0].type, -1, b.addRef(new IrRefFunc(wrapper)),
-  );
-  return b.emit(
-    IrOp.struct_new,
-    new ValTypeRef(expectedStruct) as ValType,
-    b.pushArgList(growable<i32>([funcVal, pair])),
-    b.addRef(new IrRefType(expectedStruct)),
-  );
+  let wrap = (nonNull: i32) => {
+    let pair = if (isValSubtype(cx.valueTypeOf(nonNull), actualVt)) {
+      nonNull
+    } else {
+      b.emit(IrOp.ref_cast, actualVt, nonNull, b.internType(actualVt))
+    };
+    let funcVal = b.emit(
+      IrOp.ref_func, expectedStruct.fields[0].type, -1, b.addRef(new IrRefFunc(wrapper)),
+    );
+    return b.emit(
+      IrOp.struct_new,
+      new ValTypeRef(expectedStruct) as ValType,
+      b.pushArgList(growable<i32>([funcVal, pair])),
+      b.addRef(new IrRefType(expectedStruct)),
+    );
+  };
+  return if (fa.sourceNullable) {
+    convertNullable(b, cx, value, 'function adaptation', wrap)
+  } else {
+    wrap(value)
+  };
 }
 
 /** Specializes `OpenRefBoxAdapt`. */

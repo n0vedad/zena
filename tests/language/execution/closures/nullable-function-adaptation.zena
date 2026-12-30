@@ -1,0 +1,67 @@
+// @mode: run
+// @result: 11111111
+
+// A function value that can be null, used where a function returning an
+// interface or null is expected. The function is wrapped to pack its
+// result, and null stays null.
+
+interface Named {
+  name(): i32;
+}
+
+final class Person implements Named {
+  name(): i32 {
+    return 1;
+  }
+}
+
+class Holder(make: (() => Named) | null)
+
+function maker(on: boolean): (() => Person) | null {
+  return if (on) () => new Person() else null;
+}
+
+function call(make: (() => Named) | null): i32 {
+  return if (make == null) 0 else make().name();
+}
+
+function returned(make: (() => Person) | null): (() => Named) | null {
+  return make;
+}
+
+function variable(make: (() => Person) | null): i32 {
+  let named: (() => Named) | null = make;
+  return call(named);
+}
+
+function parameter(): i32 {
+  let nameOf: ((value: Named) => i32) | null = (value) => value.name();
+  let ofPerson: ((value: Person) => i32) | null = nameOf;
+  return if (ofPerson == null) 0 else ofPerson(new Person());
+}
+
+// The arms of an `if` and a `??` meet at the type that is expected, null or not.
+function either(make: (() => Person) | null, other: (() => Person) | null): (() => Named) | null {
+  return if (make != null) make else other;
+}
+
+function coalesced(make: (() => Person) | null, other: (() => Person) | null): (() => Named) | null {
+  return make ?? other;
+}
+
+// Each way counts one digit when it calls the function, and spoils the
+// result when it takes null for a function.
+function both(use: (make: (() => Person) | null) => i32): i32 {
+  return use(maker(true)) + use(maker(false)) * 5;
+}
+
+export function main(): i32 {
+  return both((make) => call(either(make, null)) * call(either(null, make))) * 10000000 +
+    both((make) => call(coalesced(make, null)) * call(coalesced(null, make))) * 1000000 +
+    both((make) => call(make)) * 100000 +
+    both((make) => variable(make)) * 10000 +
+    both((make) => call(returned(make))) * 1000 +
+    both((make) => call(new Holder(make).make)) * 100 +
+    parameter() * 10 +
+    call(() => new Person());
+}
